@@ -214,8 +214,6 @@ class WalletChatRecipientAPIView(APIView):
         return Response({"address": link.address, "network": MAINNET_ID})
 
 
-<<<<<<< HEAD
-=======
 class WalletSocialRecipientAPIView(APIView):
     """Expose a post author's verified wallet only for a post the viewer can see."""
 
@@ -257,7 +255,6 @@ class WalletSocialRecipientAPIView(APIView):
         return Response({"address": link.address, "network": MAINNET_ID})
 
 
->>>>>>> a508cc7 (Add vertical social live streaming MVP)
 def _get_json(url):
     request = Request(url, headers={"Accept": "application/json", "User-Agent": "SatoshiCore-Messenger/1.0"})
     with urlopen(request, timeout=8) as response:
