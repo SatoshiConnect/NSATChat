@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Image as ImageIcon, Lock, MoreVertical, Pencil, Play, Plus } from "lucide-react";
+import { ChevronRight, Image as ImageIcon, Lock, MoreVertical, Pencil, Play, Plus, UserPlus } from "lucide-react";
 import { useStore } from "../../store/store";
+import { openChatWith } from "../../store/actions";
 import { toast } from "../../services/toast";
+import { errorMessage } from "../../api/client";
 import { detailTime } from "../../utils/format";
 import { contactsByUser, displayUserName } from "../../utils/messages";
-import { EmptyState, IconButton, Menu, MenuButton, PanelHeader, Spinner } from "../common/ui";
+import { IconButton, Menu, MenuButton, PanelHeader, Spinner } from "../common/ui";
 import PresenceAvatar from "../common/PresenceAvatar";
 import { normalizeFiles, validateFiles } from "../../utils/files";
 import { statusApi } from "../../api/endpoints";
@@ -16,6 +18,7 @@ import StatusMain from "./StatusMain";
 import StatusViewer from "./StatusViewer";
 import { getStatusPrivacy, setStatusPrivacy } from "./statusPrefs";
 import StatusPrivacyEditor from "./StatusPrivacyEditor";
+import { useApp } from "../layout/AppContext";
 import "../../styles/status-story-previews.css";
 
 function PrivacyView({ onBack }) {
@@ -40,6 +43,7 @@ function PrivacyView({ onBack }) {
 }
 
 export default function StatusPanel() {
+  const app = useApp();
   const compact = useMediaQuery("(max-width: 900px)");
   const me = useStore((state) => state.me);
   const feed = useStore((state) => state.statusFeed);
@@ -105,7 +109,17 @@ export default function StatusPanel() {
   viewed.sort(sortByLatest);
 
   const myGroup = mine.length ? { user: me, statuses: [...mine].sort((a, b) => new Date(a.created_at) - new Date(b.created_at)).map((s) => ({ ...s, is_viewed: true })), unseen_count: 0 } : null;
+  const friendPreview = contacts.filter((contact) => contact.contact_user?.id).slice(0, 8);
   const storyMedia = (group) => group?.statuses?.find((item) => item.media && (item.status_type === "IMAGE" || item.status_type === "VIDEO"));
+
+  const openFriendChat = async (contact) => {
+    try {
+      const roomId = await openChatWith(contact.contact_user);
+      app.openRoom(roomId);
+    } catch (error) {
+      toast.error(errorMessage(error, "Couldn't open this chat."));
+    }
+  };
 
   const openGroup = (list, index) => {
     const groups = list.map((group) => ({ ...group, statuses: [...group.statuses].sort((a, b) => new Date(a.created_at) - new Date(b.created_at)) }));
@@ -202,7 +216,24 @@ export default function StatusPanel() {
         </div>
 
         {loaded && !feed.length ? (
-          <EmptyState text="No status updates from your contacts yet. Status updates disappear after 24 hours." />
+          <>
+            <div className="status-empty-compact">
+              <strong>No new stories</strong>
+              <span>Stories from your friends will appear here and expire after 24 hours.</span>
+            </div>
+            <section className="status-friends-preview" aria-label="Friends">
+              <header><h2>Friends</h2><button type="button" onClick={() => app.setSection("contacts")}>See all <ChevronRight size={15} /></button></header>
+              {friendPreview.length ? friendPreview.map((contact) => (
+                <button className="status-friends-preview__row" type="button" key={contact.id} onClick={() => openFriendChat(contact)}>
+                  <PresenceAvatar user={contact.contact_user} src={contact.contact_user?.profile?.profile_picture} name={contact.name} size={42} />
+                  <span><strong>{contact.name || displayUserName(contact.contact_user, contactMap)}</strong><small>{contact.contact_user?.profile?.about || "Start a conversation"}</small></span>
+                  <ChevronRight size={17} />
+                </button>
+              )) : (
+                <button className="status-friends-preview__empty" type="button" onClick={() => app.setSection("contacts")}><UserPlus size={18} /> Find friends to see their updates</button>
+              )}
+            </section>
+          </>
         ) : null}
         <p className="info-muted info-pad status-foot"><Lock size={12} /> Status updates are only shown to the audience you choose.</p>
         </>
