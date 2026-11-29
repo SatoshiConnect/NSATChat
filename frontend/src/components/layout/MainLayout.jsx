@@ -2,10 +2,11 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react
 import { ShoppingBag, WalletCards } from "lucide-react";
 import { useMediaQuery } from "../../hooks";
 import { realtime } from "../../services/realtime";
+import { socialApi } from "../../api/endpoints";
 import { setTitleBadge } from "../../services/notify";
 import { consumeLaunchRoom } from "../../services/pwa";
 import { loadMessages, loadStatus, markRoomRead, setActiveRoom } from "../../store/actions";
-import { getState, useStore } from "../../store/store";
+import { dispatch, getState, useStore } from "../../store/store";
 import NavRail from "../navigation/NavRail";
 import ChatListPanel from "../chat-list/ChatListPanel";
 import OpenChatPanel from "../chat-list/OpenChatPanel";
@@ -112,6 +113,25 @@ export default function MainLayout({ onLogout }) {
   const compact = useMediaQuery("(max-width: 900px)");
 
   useEffect(() => setTitleBadge(totalUnread), [totalUnread]);
+
+  // Update LIVE profile badges app-wide, not only when the Social feed is open.
+  useEffect(() => {
+    let active = true;
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return;
+      socialApi.liveStreams()
+        .then((streams) => { if (active) dispatch({ type: "live/hosts", ids: streams.map((item) => item.host?.id) }); })
+        .catch(() => {});
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 15_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
 
   // Opening the panel that is already on top replaces it (no stacked copies
   // when a button is clicked several times).

@@ -68,6 +68,8 @@ class PostComment(models.Model):
     author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="social_post_comments")
     parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.CASCADE, related_name="replies")
     text = models.CharField(max_length=1000, blank=True)
+    # Preserves the column created by the deployed 0010 migration.
+    sticker_code = models.CharField(max_length=24, blank=True, default="")
     sticker_asset = models.ForeignKey(
         "marketplace.DigitalItemAsset",
         null=True,
@@ -179,6 +181,8 @@ class LiveStream(models.Model):
     host = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="social_live_streams")
     title = models.CharField(max_length=100, blank=True)
     status = models.CharField(max_length=8, choices=STATUS_CHOICES, default=LIVE, db_index=True)
+    # Hide the stream from viewers until the host has published video to SFU.
+    media_ready = models.BooleanField(default=False, db_index=True)
     started_at = models.DateTimeField(auto_now_add=True, db_index=True)
     ended_at = models.DateTimeField(null=True, blank=True)
     last_heartbeat = models.DateTimeField(auto_now_add=True, db_index=True)

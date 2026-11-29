@@ -45,6 +45,7 @@ function ConversationHeader({ room, title, onOpenInfo, onSearch, onSelect, onClo
   const typing = useStore((state) => state.typing[room.id]);
   const presence = useStore((state) => (room.otherUser ? state.presence[room.otherUser.id] : null));
   const realtimeConnected = useStore((state) => state.connection === "online");
+  const liveNow = useStore((state) => Boolean(room.otherUser && state.liveHosts.includes(Number(room.otherUser.id))));
   const blocked = useStore((state) => (room.otherUser ? state.blocked.includes(Number(room.otherUser.id)) : false));
   const contactMap = useMemo(() => contactsByUser(contacts), [contacts]);
   const isMember = !room.isGroup || room.participants.some((p) => Number(p.user?.id) === Number(me.id));
@@ -141,6 +142,7 @@ function ConversationHeader({ room, title, onOpenInfo, onSearch, onSelect, onClo
             group={room.isGroup}
             size={40}
             ring={ringFor(statusGroup)}
+            live={liveNow}
             online={realtimeConnected && !room.isGroup && !blocked && Boolean(presence ? presence.is_online : room.otherUser?.profile?.is_online)}
           />
           {room.disappearingSeconds ? (

@@ -95,6 +95,7 @@ function ChatListItem({
   const activeCallType = useStore((state) => (room.isGroup ? state.activeCalls?.[room.id]?.call_type || null : null));
   const inThatCall = useStore((state) => Boolean(room.isGroup && state.currentCallId && Number(state.activeCalls?.[room.id]?.id) === Number(state.currentCallId)));
   const livePresence = useStore((state) => (room.isGroup ? null : state.presence[room.otherUser?.id] || null));
+  const liveNow = useStore((state) => !room.isGroup && state.liveHosts.includes(Number(room.otherUser?.id)));
   const realtimeConnected = useStore((state) => state.connection === "online");
   const unread = room.unread > 0;
   const photo = room.isGroup ? room.groupPhoto : room.otherUser?.profile?.profile_picture;
@@ -137,7 +138,7 @@ function ChatListItem({
           if (!(ringFor(statusGroup) && openUserStatus(room.otherUser?.id))) openProfilePeek(room, title, photo);
         }}
       >
-        <Avatar src={photo} name={title} group={room.isGroup} size={49} ring={ringFor(statusGroup)} online={online} />
+        <Avatar src={photo} name={title} group={room.isGroup} size={49} ring={ringFor(statusGroup)} online={online} live={liveNow} />
         {room.disappearingSeconds ? (
           <span className="avatar-timer" aria-label="Disappearing messages on" title="Disappearing messages">
             <Timer size={12} strokeWidth={2.4} />

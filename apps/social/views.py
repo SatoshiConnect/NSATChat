@@ -90,7 +90,8 @@ def _live_stream_data(stream, request):
         "started_at": stream.started_at,
         "viewer_count": viewer_count,
         "viewer_limit": stream.viewer_limit,
-        "is_live": stream.status == LiveStream.LIVE,
+        "media_ready": stream.media_ready,
+        "is_live": stream.status == LiveStream.LIVE and stream.media_ready,
     }
 
 
@@ -160,7 +161,7 @@ class LiveStreamListCreateAPIView(APIView):
 
     def get(self, request):
         cutoff = timezone.now() - timedelta(minutes=2)
-        streams = LiveStream.objects.filter(status=LiveStream.LIVE, last_heartbeat__gte=cutoff).select_related(
+        streams = LiveStream.objects.filter(status=LiveStream.LIVE, media_ready=True, last_heartbeat__gte=cutoff).select_related(
             "host", "host__profile"
         ).annotate(
             active_viewer_count=Count("viewers", filter=Q(viewers__last_seen__gte=cutoff))
@@ -206,6 +207,8 @@ class LiveStreamTokenAPIView(APIView):
         if stream.last_heartbeat < timezone.now() - timedelta(minutes=2) or not _can_join_live(request.user, stream):
             raise Http404
         is_host = request.user.pk == stream.host_id
+        if not is_host and not stream.media_ready:
+            raise Http404
         if not is_host and not LiveStreamViewer.objects.filter(
             stream=stream,
             user=request.user,
@@ -246,6 +249,8 @@ class LiveStreamDetailAPIView(APIView):
     def get_stream(self, request, pk):
         stream = get_object_or_404(LiveStream.objects.select_related("host", "host__profile"), pk=pk, status=LiveStream.LIVE)
         if stream.last_heartbeat < timezone.now() - timedelta(minutes=2) or not _can_join_live(request.user, stream):
+            raise Http404
+        if request.user.pk != stream.host_id and not stream.media_ready:
             raise Http404
         return stream
 
@@ -324,6 +329,25 @@ class LiveStreamHeartbeatAPIView(APIView):
         return Response({"ok": True})
 
 
+class LiveStreamReadyAPIView(APIView):
+    """Host-only publication acknowledgement controlling live discovery."""
+
+    permission_classes = (permissions.IsAuthenticated,)
+    throttle_scope = "social_live"
+
+    def post(self, request, pk):
+        stream = get_object_or_404(LiveStream, pk=pk, host=request.user, status=LiveStream.LIVE)
+        ready = request.data.get("ready", True)
+        if not isinstance(ready, bool):
+            return Response({"detail": "ready must be a boolean."}, status=status.HTTP_400_BAD_REQUEST)
+        if ready and not (settings.LIVEKIT_PUBLIC_URL and settings.LIVEKIT_API_KEY and settings.LIVEKIT_API_SECRET):
+            return Response({"code": "live_media_unconfigured", "detail": "Live media is not configured."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        if stream.media_ready != ready:
+            stream.media_ready = ready
+            stream.save(update_fields=("media_ready",))
+        return Response({"ok": True, "media_ready": stream.media_ready})
+
+
 class LiveStreamEndAPIView(APIView):
     permission_classes = (permissions.IsAuthenticated,)
     throttle_scope = "social_live"
@@ -332,7 +356,8 @@ class LiveStreamEndAPIView(APIView):
         stream = get_object_or_404(LiveStream, pk=pk, host=request.user, status=LiveStream.LIVE)
         stream.status = LiveStream.ENDED
         stream.ended_at = timezone.now()
-        stream.save(update_fields=("status", "ended_at"))
+        stream.media_ready = False
+        stream.save(update_fields=("status", "ended_at", "media_ready"))
         LiveStreamViewer.objects.filter(stream=stream).delete()
         _broadcast_live(stream.pk, "stream_ended", {"stream_id": stream.pk})
         return Response({"ok": True, "stream_id": stream.pk})

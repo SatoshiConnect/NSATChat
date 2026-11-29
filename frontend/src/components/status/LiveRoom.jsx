@@ -110,6 +110,7 @@ export default function LiveRoom({ mode, stream: initialStream = null, onClose }
   useEffect(() => {
     if (!stream?.id) return undefined;
     let alive = true;
+    let heartbeatTimer = null;
     const open = async () => {
       setConnecting(true);
       try {
@@ -119,10 +120,7 @@ export default function LiveRoom({ mode, stream: initialStream = null, onClose }
         ]);
         if (!alive) return;
         if (details) { setStream(details); setEvents(details.events || []); setViewerCount(details.viewer_count || 0); }
-        const socket = new WebSocket(socketUrl(stream.id), tokens.access ? ["nsat.jwt", tokens.access] : undefined);
-        socketRef.current = socket;
-        socket.onopen = async () => {
-          if (hostMode) socket.send(JSON.stringify({ type: "heartbeat" }));
+        const connectMedia = async () => {
           try {
             const credentials = await socialApi.liveToken(stream.id);
             if (!alive) return;
@@ -149,7 +147,10 @@ export default function LiveRoom({ mode, stream: initialStream = null, onClose }
             room.on(RoomEvent.Reconnecting, () => setWarning("Reconnecting to the live media server…"));
             room.on(RoomEvent.Reconnected, () => setWarning(""));
             room.on(RoomEvent.Disconnected, () => {
-              if (alive && !endingRef.current) setWarning("Live media connection closed. Check the network and rejoin.");
+              if (alive && !endingRef.current) {
+                setWarning("Live media connection closed. Check the network and rejoin.");
+                if (hostMode) void socialApi.liveReady(stream.id, false).catch(() => {});
+              }
             });
             await room.connect(credentials.url, credentials.token);
             if (!alive) { await room.disconnect(); return; }
@@ -158,8 +159,11 @@ export default function LiveRoom({ mode, stream: initialStream = null, onClose }
               if (!media) throw new Error("Camera and microphone are no longer available.");
               const videoTrack = media.getVideoTracks()[0];
               const audioTrack = media.getAudioTracks()[0];
-              if (videoTrack) await room.localParticipant.publishTrack(videoTrack, { source: Track.Source.Camera, simulcast: true });
+              if (!videoTrack || videoTrack.readyState !== "live") throw new Error("The camera has no active video track.");
+              await room.localParticipant.publishTrack(videoTrack, { source: Track.Source.Camera, simulcast: true });
               if (audioTrack) await room.localParticipant.publishTrack(audioTrack, { source: Track.Source.Microphone });
+              // Advertise LIVE only after the SFU has accepted the video track.
+              await socialApi.liveReady(stream.id, true);
             }
             setConnecting(false);
             setWarning("");
@@ -169,9 +173,23 @@ export default function LiveRoom({ mode, stream: initialStream = null, onClose }
             setWarning(errorMessage(error, "Could not connect to the live media server. Please retry."));
             if (hostMode) {
               endingRef.current = true;
+              void socialApi.liveReady(stream.id, false).catch(() => {});
               void socialApi.endLiveStream(stream.id).catch(() => {});
             }
-            socket.close();
+          }
+        };
+        const socket = new WebSocket(socketUrl(stream.id), tokens.access ? ["nsat.jwt", tokens.access] : undefined);
+        socketRef.current = socket;
+        // Chat events and SFU video are independent. Do not hold the host's
+        // publish flow behind the WebSocket handshake.
+        if (hostMode) void connectMedia();
+        socket.onopen = () => {
+          if (hostMode) {
+            void socialApi.liveHeartbeat(stream.id).catch(() => {});
+          } else {
+            // The viewer handshake creates server membership required before
+            // the backend issues a subscribe-only LiveKit token.
+            void connectMedia();
           }
         };
         socket.onmessage = async (message) => {
@@ -188,11 +206,19 @@ export default function LiveRoom({ mode, stream: initialStream = null, onClose }
         };
         socket.onerror = () => setWarning("Live connection interrupted. Check your network.");
         socket.onclose = () => {
-          if (alive && hostMode && !endingRef.current) void socialApi.endLiveStream(stream.id).catch(() => {});
-          if (alive && !endingRef.current) setWarning("Live connection closed.");
+          if (alive && !endingRef.current) setWarning(hostMode
+            ? "Live chat connection interrupted. Your video can continue while the listing stays active."
+            : "Live connection closed.");
         };
-        const heartbeat = window.setInterval(() => sendWs({ type: "heartbeat" }), 30_000);
-        socket.addEventListener("close", () => window.clearInterval(heartbeat), { once: true });
+        heartbeatTimer = window.setInterval(() => {
+          if (hostMode) {
+            void socialApi.liveHeartbeat(stream.id).catch(() => {
+              if (alive && !endingRef.current) setWarning("Could not refresh the live listing. Check your connection.");
+            });
+          } else {
+            sendWs({ type: "heartbeat" });
+          }
+        }, 30_000);
       } catch (error) {
         setConnecting(false);
         setWarning(errorMessage(error, "Could not join this live."));
@@ -201,6 +227,7 @@ export default function LiveRoom({ mode, stream: initialStream = null, onClose }
     void open();
     return () => {
       alive = false;
+      if (heartbeatTimer) window.clearInterval(heartbeatTimer);
       socketRef.current?.close();
       socketRef.current = null;
       closeRoom();

@@ -77,6 +77,8 @@ class LiveStreamConsumer(AsyncJsonWebsocketConsumer):
             return None
         if stream.host_id == self.user.id:
             return {"is_host": True, "viewer_count": stream.viewers.count()}
+        if not stream.media_ready:
+            return None
         with transaction.atomic():
             stream = LiveStream.objects.select_for_update().get(pk=self.stream_id, status=LiveStream.LIVE)
             stream.viewers.filter(last_seen__lt=timezone.now() - timedelta(minutes=2)).delete()

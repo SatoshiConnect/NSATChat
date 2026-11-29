@@ -216,6 +216,7 @@ export const socialApi = {
   liveToken: (id) => api.post(`social/live/${id}/token/`).then((r) => r.data),
   liveEvent: (id, payload) => api.post(`social/live/${id}/`, payload).then((r) => r.data),
   liveHeartbeat: (id) => api.post(`social/live/${id}/heartbeat/`).then((r) => r.data),
+  liveReady: (id, ready = true) => api.post(`social/live/${id}/ready/`, { ready }).then((r) => r.data),
   endLiveStream: (id) => api.post(`social/live/${id}/end/`).then((r) => r.data),
   followers: (userId, params = {}) => api.get(`social/users/${userId}/followers/`, { params }).then((r) => r.data),
   following: (userId, params = {}) => api.get(`social/users/${userId}/following/`, { params }).then((r) => r.data),

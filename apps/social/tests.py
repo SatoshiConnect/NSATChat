@@ -458,6 +458,8 @@ class LiveKitTokenTests(TestCase):
         self.assertEqual(grants.room, f"nsat-live-{self.stream.pk}")
 
     def test_viewer_needs_active_membership_and_cannot_publish(self):
+        self.stream.media_ready = True
+        self.stream.save(update_fields=("media_ready",))
         self.assertEqual(self.viewer_client.post(self.url).status_code, 403)
         LiveStreamViewer.objects.create(stream=self.stream, user=self.viewer)
         token = self._mock_token()
@@ -466,6 +468,23 @@ class LiveKitTokenTests(TestCase):
         grants = token.with_grants.call_args.args[0]
         self.assertFalse(grants.can_publish)
         self.assertTrue(grants.can_subscribe)
+
+    def test_stream_is_hidden_until_host_confirms_video_publication(self):
+        list_url = "/api/social/live/"
+        detail_url = f"/api/social/live/{self.stream.pk}/"
+        self.assertEqual(self.host_client.get(list_url).data, [])
+        self.assertEqual(self.viewer_client.get(detail_url).status_code, 404)
+        self.assertEqual(self.viewer_client.post(f"/api/social/live/{self.stream.pk}/ready/").status_code, 404)
+
+        ready = self.host_client.post(f"/api/social/live/{self.stream.pk}/ready/", {"ready": True}, format="json")
+        self.assertEqual(ready.status_code, 200)
+        self.assertTrue(ready.data["media_ready"])
+        self.assertEqual(len(self.viewer_client.get(list_url).data), 1)
+        self.assertEqual(self.viewer_client.get(detail_url).status_code, 200)
+
+        offline = self.host_client.post(f"/api/social/live/{self.stream.pk}/ready/", {"ready": False}, format="json")
+        self.assertEqual(offline.status_code, 200)
+        self.assertEqual(self.viewer_client.get(list_url).data, [])
 
     @override_settings(LIVEKIT_PUBLIC_URL="", LIVEKIT_API_KEY="", LIVEKIT_API_SECRET="")
     def test_missing_sfu_credentials_fails_closed(self):
