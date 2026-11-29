@@ -4,7 +4,7 @@ import { useStore } from "../../store/store";
 import { toast } from "../../services/toast";
 import { detailTime } from "../../utils/format";
 import { contactsByUser, displayUserName } from "../../utils/messages";
-import { Avatar, EmptyState, IconButton, Menu, MenuButton, PanelHeader, Spinner } from "../common/ui";
+import { EmptyState, IconButton, Menu, MenuButton, PanelHeader, Spinner } from "../common/ui";
 import PresenceAvatar from "../common/PresenceAvatar";
 import { normalizeFiles, validateFiles } from "../../utils/files";
 import { statusApi } from "../../api/endpoints";
@@ -125,7 +125,7 @@ export default function StatusPanel() {
         <button type="button" className={`status-story${storyMedia(myGroup) ? " status-story--has-media" : ""}`} onClick={() => (myGroup ? openGroup([myGroup], 0) : fileRef.current?.click())} aria-label={myGroup ? "View your status" : "Add a status update"}>
           {storyMedia(myGroup) ? <StoryCardMedia status={storyMedia(myGroup)} /> : null}
           <span className="status-story__avatar">
-            <Avatar src={me.profile?.profile_picture} name={me.profile?.display_name} size={52} ring={myGroup ? "seen" : undefined} />
+            <PresenceAvatar user={me} src={me.profile?.profile_picture} name={me.profile?.display_name} size={52} ring={myGroup ? "seen" : undefined} />
             {!myGroup ? <span className="status-row__plus"><Plus size={14} strokeWidth={3} /></span> : null}
           </span>
           <span className="status-story__name">{myGroup ? "My status" : "Create story"}</span>
@@ -163,7 +163,7 @@ export default function StatusPanel() {
         <div className="list-pad">
           <div className="row status-row">
             <button type="button" className="status-row__avatar" onClick={() => (myGroup ? openGroup([myGroup], 0) : fileRef.current?.click())} aria-label="My status">
-              <Avatar src={me.profile?.profile_picture} name={me.profile?.display_name} size={46} ring={myGroup ? "seen" : undefined} />
+              <PresenceAvatar user={me} src={me.profile?.profile_picture} name={me.profile?.display_name} size={46} ring={myGroup ? "seen" : undefined} />
               {!myGroup ? <span className="status-row__plus"><Plus size={14} strokeWidth={3} /></span> : null}
             </button>
             <button type="button" className="row__body status-row__body" onClick={() => (myGroup ? openGroup([myGroup], 0) : fileRef.current?.click())}>

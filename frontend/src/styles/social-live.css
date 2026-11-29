@@ -18,6 +18,8 @@
 .social-live-lobby__details small { color: var(--text-muted, #87939b); font-size: .78rem; }
 .social-live-lobby__watch { padding: 7px 10px; font-size: .82rem; }
 .social-live-lobby__empty { margin: 12px 0 0; color: var(--text-muted, #87939b); font-size: .86rem; }
+.social-live-lobby--empty { margin: 8px 0 10px; padding: 9px 12px; border-radius: 13px; }
+.social-live-lobby--empty .social-live-lobby__heading > div > span { display: none; }
 
 .social-live-room { position: fixed; inset: 0; z-index: 1200; overflow: hidden; color: #fff; background: #080909; isolation: isolate; }
 .social-live-room__video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #080909; }
