@@ -40,6 +40,7 @@
 .social-live-room__float { animation: social-live-float 2.5s ease-out forwards; font-size: 2rem; text-shadow: 0 2px 8px #0009; }
 @keyframes social-live-float { from { opacity: 0; transform: translateY(22px) scale(.7); } 15% { opacity: 1; } to { opacity: 0; transform: translateY(-110px) scale(1.15); } }
 .social-live-room__chat { position: absolute; left: 14px; right: 14px; bottom: max(20px, env(safe-area-inset-bottom)); width: min(520px, calc(100% - 28px)); z-index: 3; }
+.social-live-room__chat-header { display: none; }
 .social-live-room__events { display: flex; flex-direction: column; justify-content: end; max-height: 32vh; overflow: hidden; mask-image: linear-gradient(transparent, #000 12%); }
 .social-live-room__event { display: flex; align-items: baseline; gap: 6px; width: fit-content; max-width: 100%; margin: 2px 0; padding: 5px 9px; border-radius: 12px; background: #101010a8; font-size: .88rem; text-shadow: 0 1px 3px #000; overflow-wrap: anywhere; }
 .social-live-room__event strong { color: #bdebd2; white-space: nowrap; }
@@ -84,5 +85,107 @@
   .social-live-room__events { max-height: 40vh; }
   .social-live-room__actions { right: 12px; bottom: 48%; }
   .social-live-room__security { top: auto; bottom: 12px; left: auto; right: 12px; max-width: 30%; }
+}
+/* Desktop live follows the familiar Facebook split view: video stage beside live chat. */
+@media (min-width: 900px) and (min-height: 600px) {
+  .social-live-room {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(320px, 380px);
+    grid-template-rows: 68px minmax(0, 1fr);
+    background: #18191a;
+  }
+  .social-live-room__video {
+    position: relative;
+    inset: auto;
+    grid-column: 1;
+    grid-row: 2;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  .social-live-room__top {
+    position: relative;
+    inset: auto;
+    grid-column: 1;
+    grid-row: 1;
+    padding: 0 20px;
+    border-bottom: 1px solid #ffffff1c;
+    background: #242526;
+  }
+  .social-live-room__host { background: transparent; }
+  .social-live-room__host strong { font-size: .96rem; }
+  .social-live-room__host small { color: #b0b3b8; }
+  .social-live-room__host > button { color: #e7f3ff; background: #263951; }
+  .social-live-room__live-badge { margin-left: auto; }
+  .social-live-room__viewers { background: #3a3b3c; }
+  .social-live-room__waiting {
+    inset: 68px 380px 0 0;
+    grid-column: 1;
+    grid-row: 2;
+    background: #18191a;
+  }
+  .social-live-room__rail { right: 20px; top: auto; bottom: 22px; }
+  .social-live-room__actions { right: 20px; bottom: 28px; }
+  .social-live-room__chat {
+    position: relative;
+    inset: auto;
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-height: 0;
+    padding: 0 14px 14px;
+    border-left: 1px solid #ffffff1c;
+    background: #242526;
+  }
+  .social-live-room__chat-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 68px;
+    margin: 0 -14px 10px;
+    padding: 0 18px;
+    border-bottom: 1px solid #ffffff1c;
+    color: #e4e6eb;
+  }
+  .social-live-room__chat-header strong { font-size: 1rem; }
+  .social-live-room__chat-header span { color: #b0b3b8; font-size: .78rem; }
+  .social-live-room__chat-header i { display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 50%; background: #31a24c; }
+  .social-live-room__events {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+    justify-content: flex-end;
+    overflow: auto;
+    padding: 8px 2px 14px;
+    mask-image: none;
+    scrollbar-width: thin;
+  }
+  .social-live-room__event {
+    display: block;
+    width: 100%;
+    margin: 3px 0;
+    padding: 8px 10px;
+    border-radius: 12px;
+    background: #3a3b3c;
+    font-size: .86rem;
+    line-height: 1.35;
+    text-shadow: none;
+  }
+  .social-live-room__event strong { margin-right: 5px; color: #e4e6eb; }
+  .social-live-room__event span { color: #e4e6eb; }
+  .social-live-room__composer { flex: 0 0 auto; margin-top: 8px; background: #3a3b3c; }
+  .social-live-room__composer input { color: #e4e6eb; }
+  .social-live-room__composer input::placeholder { color: #b0b3b8; }
+  .social-live-room__composer button[type="submit"] { color: #fff; background: #0866ff; }
+  .social-live-room__quick-actions { flex: 0 0 auto; }
+  .social-live-room__quick-actions button { background: #3a3b3c; }
+  .social-live-room__gifts { position: fixed; right: 390px; bottom: 22px; }
+  .social-live-room__preflight { position: fixed; }
+  .social-live-room__start { left: calc((100% - 380px) / 2); }
+  .social-live-room__host-controls { right: calc(380px + 20px); }
+  .social-live-room__warning { top: 78px; right: calc(380px + 14px); }
+  .social-live-room__security { top: auto; bottom: 12px; left: 14px; max-width: min(62%, 700px); }
 }
 @media (prefers-reduced-motion: reduce) { .social-live-room__float { animation: none; } }
