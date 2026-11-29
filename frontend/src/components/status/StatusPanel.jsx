@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Image as ImageIcon, Lock, MoreVertical, Pencil, Play, Plus, UserPlus } from "lucide-react";
+import { Image as ImageIcon, Lock, MoreVertical, Pencil, Play, Plus, UserPlus } from "lucide-react";
 import { useStore } from "../../store/store";
 import { openChatWith } from "../../store/actions";
 import { toast } from "../../services/toast";
@@ -159,9 +159,36 @@ export default function StatusPanel() {
       {!loaded && !feed.length ? <div className="status-stories__loading"><Spinner size={16} /> Loading stories</div> : null}
     </section>
   );
+  const desktopStories = (
+    <div className="status-desktop-stories">
+      {loaded && !feed.length ? <span className="status-desktop-stories__empty">No new stories</span> : null}
+      {!loaded ? <div className="status-desktop-stories__loading"><Spinner size={16} /> Loading stories</div> : null}
+      <div className="status-desktop-stories__rail" aria-label="Stories and friends">
+        <button type="button" className="status-desktop-story status-desktop-story--mine" onClick={() => (myGroup ? openGroup([myGroup], 0) : fileRef.current?.click())} aria-label={myGroup ? "View your status" : "Add a status update"}>
+          <span className="status-desktop-story__avatar"><PresenceAvatar user={me} src={me.profile?.profile_picture} name={me.profile?.display_name} size={46} ring={myGroup ? "seen" : undefined} />{!myGroup ? <span className="status-row__plus"><Plus size={14} strokeWidth={3} /></span> : null}</span>
+          <strong>{myGroup ? "My status" : "Add status"}</strong>
+        </button>
+        {[...recent, ...viewed].map((group, index, groups) => (
+          <button key={group.user.id} type="button" className="status-desktop-story" onClick={() => openGroup(groups, index)} aria-label={`View ${displayUserName(group.user, contactMap)}'s status`}>
+            {storyMedia(group) ? <StoryCardMedia status={storyMedia(group)} /> : null}
+            <span className="status-desktop-story__avatar"><PresenceAvatar user={group.user} src={group.user.profile?.profile_picture} name={displayUserName(group.user, contactMap)} size={46} ring={group.unseen_count > 0 ? "new" : "seen"} /></span>
+            <strong>{displayUserName(group.user, contactMap)}</strong>
+          </button>
+        ))}
+        {loaded && !feed.length ? friendPreview.map((contact) => (
+          <button key={contact.id} type="button" className="status-desktop-story status-desktop-story--friend" onClick={() => openFriendChat(contact)} aria-label={`Chat with ${contact.name || displayUserName(contact.contact_user, contactMap)}`}>
+            <span className="status-desktop-story__avatar"><PresenceAvatar user={contact.contact_user} src={contact.contact_user?.profile?.profile_picture} name={contact.name} size={46} /></span>
+            <strong>{contact.name || displayUserName(contact.contact_user, contactMap)}</strong>
+            <small>Message</small>
+          </button>
+        )) : null}
+        {loaded && !feed.length && !friendPreview.length ? <button type="button" className="status-desktop-story status-desktop-story--friend" onClick={() => app.setSection("contacts")}><span className="status-desktop-story__avatar"><UserPlus size={24} /></span><strong>Find friends</strong></button> : null}
+      </div>
+    </div>
+  );
 
   return (
-    <section className="panel status-panel">
+    <section className={`panel status-panel${!compact ? " status-panel--desktop" : ""}`}>
       <PanelHeader
         title={compact ? "Social" : "Stories"}
         actions={(
@@ -172,72 +199,7 @@ export default function StatusPanel() {
         )}
       />
       <><div className="panel__scroll">
-        {!compact ? (
-        <>
-        <div className="list-pad">
-          <div className="row status-row">
-            <button type="button" className="status-row__avatar" onClick={() => (myGroup ? openGroup([myGroup], 0) : fileRef.current?.click())} aria-label="My status">
-              <PresenceAvatar user={me} src={me.profile?.profile_picture} name={me.profile?.display_name} size={46} ring={myGroup ? "seen" : undefined} />
-              {!myGroup ? <span className="status-row__plus"><Plus size={14} strokeWidth={3} /></span> : null}
-            </button>
-            <button type="button" className="row__body status-row__body" onClick={() => (myGroup ? openGroup([myGroup], 0) : fileRef.current?.click())}>
-              <span className="row__title">My status</span>
-              <span className="row__subtitle">{myGroup ? `${mine.length} update${mine.length > 1 ? "s" : ""} · ${detailTime(myGroup.statuses.at(-1)?.created_at)}` : "Click to add status update"}</span>
-            </button>
-          </div>
-        </div>
-
-        {!loaded ? <div className="list-loading"><Spinner /></div> : null}
-
-        {recent.length ? <div className="section-label section-label--plain">Recent</div> : null}
-        <div className="list-pad">
-          {recent.map((group, index) => (
-            <button key={group.user.id} type="button" className="row status-row" onClick={() => openGroup(recent, index)}>
-              <PresenceAvatar user={group.user} src={group.user.profile?.profile_picture} name={displayUserName(group.user, contactMap)} size={46} ring="new" />
-              <span className="row__body">
-                <span className="row__title">{displayUserName(group.user, contactMap)}</span>
-                <span className="row__subtitle">{detailTime(group.statuses[0]?.created_at)}</span>
-              </span>
-            </button>
-          ))}
-        </div>
-
-        {viewed.length ? <div className="section-label section-label--plain">Viewed</div> : null}
-        <div className="list-pad">
-          {viewed.map((group, index) => (
-            <button key={group.user.id} type="button" className="row status-row" onClick={() => openGroup(viewed, index)}>
-              <PresenceAvatar user={group.user} src={group.user.profile?.profile_picture} name={displayUserName(group.user, contactMap)} size={46} ring="seen" />
-              <span className="row__body">
-                <span className="row__title">{displayUserName(group.user, contactMap)}</span>
-                <span className="row__subtitle">{detailTime(group.statuses[0]?.created_at)}</span>
-              </span>
-            </button>
-          ))}
-        </div>
-
-        {loaded && !feed.length ? (
-          <>
-            <div className="status-empty-compact">
-              <strong>No new stories</strong>
-              <span>Stories from your friends will appear here and expire after 24 hours.</span>
-            </div>
-            <section className="status-friends-preview" aria-label="Friends">
-              <header><h2>Friends</h2><button type="button" onClick={() => app.setSection("contacts")}>See all <ChevronRight size={15} /></button></header>
-              {friendPreview.length ? friendPreview.map((contact) => (
-                <button className="status-friends-preview__row" type="button" key={contact.id} onClick={() => openFriendChat(contact)}>
-                  <PresenceAvatar user={contact.contact_user} src={contact.contact_user?.profile?.profile_picture} name={contact.name} size={42} />
-                  <span><strong>{contact.name || displayUserName(contact.contact_user, contactMap)}</strong><small>{contact.contact_user?.profile?.about || "Start a conversation"}</small></span>
-                  <ChevronRight size={17} />
-                </button>
-              )) : (
-                <button className="status-friends-preview__empty" type="button" onClick={() => app.setSection("contacts")}><UserPlus size={18} /> Find friends to see their updates</button>
-              )}
-            </section>
-          </>
-        ) : null}
-        <p className="info-muted info-pad status-foot"><Lock size={12} /> Status updates are only shown to the audience you choose.</p>
-        </>
-        ) : null}
+        {!compact ? desktopStories : null}
 
         {/* Mobile Social follows the Facebook-style rhythm: composer, Stories,
             then the member post feed in one continuous scroll. */}

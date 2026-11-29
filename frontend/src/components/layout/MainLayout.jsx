@@ -313,7 +313,12 @@ export default function MainLayout({ onLogout }) {
       {showMarketplace ? <MarketplacePanel /> : null}
     </>
   );
-  else if (section === "status") main = compact ? null : <StatusMain />;
+  else if (section === "status") main = compact ? null : (
+    <div className="status-desktop-layout">
+      <StatusPanel />
+      <StatusMain />
+    </div>
+  );
   else if (section === "today") main = <TodayNewsPanel />;
   else if (section === "ai" || section === "aiChat") main = <AssistantChat />;
   else if (showChat) main = <Conversation key={activeRoomId} roomId={activeRoomId} />;
@@ -337,7 +342,7 @@ export default function MainLayout({ onLogout }) {
       <CallProvider>
         <div className={`app ${drawer ? "has-drawer" : ""} ${mobileShowsMain ? "is-mobile-main" : ""} ${mobileShowsToday ? "is-mobile-today" : ""} ${showWallet ? "is-wallet-view" : ""} ${showMarketplace ? "is-marketplace-view" : ""}`}>
           <NavRail section={section === "aiChat" ? "chats" : section} onChange={setSection} onOpenMedia={openMedia} />
-          {!showWallet && !showMarketplace && section !== "today" ? (
+          {!showWallet && !showMarketplace && section !== "today" && !(section === "status" && !compact) ? (
             <aside className="sidebar">
               <div className="sidebar__stack">
                 <Suspense fallback={fallback}><SectionPanel key={section === "aiChat" ? "chats" : section} {...(section === "chats" ? { FriendsPanel: ContactsPanel } : {})} {...(section === "contacts" ? { onBack: () => setSection("home") } : {})} /></Suspense>
