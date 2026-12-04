@@ -52,6 +52,7 @@ export default function AddFriendsPanel() {
   const [syncing, setSyncing] = useState(false);
   const [googleSync, setGoogleSync] = useState({ status: "loading", connected: false, matches: [], sync_token: "" });
   const [consentChecked, setConsentChecked] = useState(false);
+  const [googleReauthRequired, setGoogleReauthRequired] = useState(false);
   const [googleSyncError, setGoogleSyncError] = useState("");
   const [googleClientId, setGoogleClientId] = useState("");
   const [scanning, setScanning] = useState(false);
@@ -155,7 +156,9 @@ export default function AddFriendsPanel() {
     setGoogleSyncError("");
     try {
       if (!googleClientId) throw Object.assign(new Error("Google Contacts is not configured for this service."), { code: "GOOGLE_CONFIG" });
-      const accessToken = await requestGoogleContactsAccess(googleClientId, { silent: googleSync.connected });
+      const accessToken = await requestGoogleContactsAccess(googleClientId, {
+        silent: googleSync.connected && !googleReauthRequired,
+      });
       if (!googleSync.connected) await contactsApi.googleSync({ consent_accepted: true });
 
       const previousSyncToken = googleSync.sync_token || "";
@@ -192,10 +195,12 @@ export default function AddFriendsPanel() {
       }
       const state = await contactsApi.googleStatus();
       sessionStorage.removeItem(syncKey);
+      setGoogleReauthRequired(false);
       setGoogleSync({ ...state, status: "ready" });
       await loadContacts();
       toast.success(`${state.matches.length} SatoshiCore member${state.matches.length === 1 ? "" : "s"} found in Google Contacts`);
     } catch (error) {
+      if (error?.status === 401 || error?.status === 403) setGoogleReauthRequired(true);
       const message = googleSyncErrorMessage(error, error.message || "Google Contacts could not be synced.");
       setGoogleSyncError(message);
       setGoogleSync((current) => ({ ...current, status: "ready" }));
@@ -307,7 +312,7 @@ export default function AddFriendsPanel() {
             {googleSync.connected ? (
               <>
                 <div className="add-friends__sync-status" role="status">Google Contacts connected · {googleSync.matches.length} member{googleSync.matches.length === 1 ? "" : "s"} found</div>
-                <button type="button" className="btn btn--primary" onClick={runGoogleSync} disabled={syncing || googleSync.status === "loading"}>{syncing ? <Spinner size={16} /> : <><Users size={17} /> Sync changes</>}</button>
+                <button type="button" className="btn btn--primary" onClick={runGoogleSync} disabled={syncing || googleSync.status === "loading"}>{syncing ? <Spinner size={16} /> : <><Users size={17} /> {googleReauthRequired ? "Reconnect Google" : "Sync changes"}</>}</button>
                 {googleSync.matches.length ? <div className="list-pad add-friends__matches">{googleSync.matches.map((user) => (
                   <AddFriendRow key={user.id} user={user} isSaved={savedIds.has(String(user.id))} busy={busy === user.id} action={() => savedIds.has(String(user.id)) ? openMatchedChat(user) : addUser(user, true)} />
                 ))}</div> : <EmptyState icon={Users} text="No discoverable SatoshiCore members were found in the synced contacts." />}

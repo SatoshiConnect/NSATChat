@@ -4,9 +4,10 @@
 	bind 127.0.0.1
 	encode zstd gzip
 	header {
+		Strict-Transport-Security "max-age=15552000"
 		-Server
 		X-Content-Type-Options nosniff
-		Referrer-Policy same-origin
+		Referrer-Policy strict-origin-when-cross-origin
 		Permissions-Policy "geolocation=(self), camera=(self), microphone=(self), display-capture=(self)"
 	}
 	@protected_media path /media/status/* /media/social/*
@@ -29,14 +30,14 @@
 	}
 	@pwa path /sw.js /manifest.webmanifest
 	handle @pwa {
-		root * /Users/migssa-ngakhaonu/Desktop/nsat-messenger/mhtalk-stage/frontend/dist
+		root * /Users/migssa-ngakhaonu/Desktop/satoshicore-messenger/frontend/dist
 		@manifest path /manifest.webmanifest
 		header @manifest Content-Type "application/manifest+json"
 		header Cache-Control "no-cache"
 		file_server
 	}
 	handle {
-		root * /Users/migssa-ngakhaonu/Desktop/nsat-messenger/mhtalk-stage/frontend/dist
+		root * /Users/migssa-ngakhaonu/Desktop/satoshicore-messenger/frontend/dist
 		@assets path /assets/*
 		header @assets Cache-Control "public, max-age=31536000, immutable"
 		try_files {path} /index.html

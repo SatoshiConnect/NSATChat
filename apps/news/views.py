@@ -1,6 +1,6 @@
 """Read-only, cached daily headlines from fixed and attributed news sources."""
 
-from datetime import datetime, timezone as datetime_timezone
+from datetime import datetime, timedelta, timezone as datetime_timezone
 from email.utils import parsedate_to_datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from html.parser import HTMLParser
@@ -35,24 +35,24 @@ FEEDS = (
     {"url": "https://techcrunch.com/feed/", "label": "TechCrunch", "category": "technology", "category_label": "Technology", "region": "world", "global_source": True},
     {"url": "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml", "label": "BBC News Science & Environment", "category": "science", "category_label": "Science", "region": "world", "global_source": True},
     {"url": "https://www.nasa.gov/news-release/feed/", "label": "NASA", "category": "science", "category_label": "Science", "region": "world", "global_source": True},
+    {"url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC16niRr50-MSBwiO3YDb3RA", "label": "BBC News Video", "category": "world", "category_label": "World video", "region": "world", "global_source": True, "media_type": "VIDEO"},
+    {"url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCLA_DiR1FfKNvjuUpBHmylQ", "label": "NASA Video", "category": "science", "category_label": "Science video", "region": "world", "global_source": True, "media_type": "VIDEO"},
+    {"url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC5TOFhyb_LxL2VG_Zenhpzw", "label": "Thai PBS Video", "category": "thailand", "category_label": "Thailand video", "region": "thailand", "media_type": "VIDEO"},
     {"url": "https://feeds.bbci.co.uk/news/health/rss.xml", "label": "BBC News Health", "category": "health", "category_label": "Health", "region": "world", "global_source": True},
     {"url": "https://www.who.int/rss-feeds/news-english.xml", "label": "World Health Organization", "category": "health", "category_label": "Health", "region": "world", "global_source": True},
     {"url": "https://feeds.bbci.co.uk/sport/rss.xml", "label": "BBC Sport", "category": "sports", "category_label": "Sports", "region": "world", "global_source": True},
     {"url": "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml", "label": "BBC News Culture", "category": "culture", "category_label": "Culture", "region": "world", "global_source": True},
 )
-VIDEO_FEEDS = (
-    {"url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC5TOFhyb_LxL2VG_Zenhpzw", "label": "Thai PBS Video", "category": "thailand", "region": "thailand"},
-    {"url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC16niRr50-MSBwiO3YDb3RA", "label": "BBC News Video", "category": "world", "region": "world", "global_source": True},
-)
-FEED_LABEL = "BBC · Google News Thailand · The Guardian · NPR · NASA · more"
+FEED_LABEL = "BBC · Google News Thailand · The Guardian · NPR · NASA · YouTube · more"
 FRESH_CACHE_KEY = "today-news:thailand-prd:v10"
 STALE_CACHE_KEY = "today-news:thailand-prd:stale:v10"
-FRESH_TTL_SECONDS = 300
+REFRESH_LOCK_KEY = "today-news:thailand-prd:refresh-lock:v10"
+FRESH_TTL_SECONDS = 600
 STALE_TTL_SECONDS = 86400
+REFRESH_LOCK_SECONDS = 120
 MAX_FEED_BYTES = 1_500_000
 MAX_ITEMS = 80
 MAX_ITEMS_PER_FEED = 30
-MAX_VIDEO_ITEMS_PER_FEED = 8
 MAX_ITEMS_PER_CATEGORY = 12
 FETCH_TIMEOUT_SECONDS = 3
 IMAGE_HOSTS = (
@@ -62,6 +62,7 @@ IMAGE_HOSTS = (
     "who.int",
     "techcrunch.com",
     "npr.org",
+    "ytimg.com",
     "thailand.go.th",
 )
 BANGKOK_TZ = ZoneInfo("Asia/Bangkok")
@@ -141,13 +142,16 @@ def _safe_article_link(raw):
     return ""
 
 
-def _safe_image_link(raw, content_type=""):
-    """Allow only HTTPS raster images from the configured editorial publishers."""
+def _safe_image_link(raw, content_type="", publisher_domain=""):
+    """Allow HTTPS raster images from a known publisher or that article's publisher domain."""
     value = str(raw or "").strip()
     try:
         parsed = urlsplit(value)
         host = (parsed.hostname or "").lower()
-        is_known_publisher = any(host == root or host.endswith(f".{root}") for root in IMAGE_HOSTS)
+        trusted_host = any(host == root or host.endswith(f".{root}") for root in IMAGE_HOSTS)
+        publisher = str(publisher_domain or "").strip().lower().removeprefix("www.").rstrip(".")
+        same_publisher = bool(publisher and (host == publisher or host.endswith(f".{publisher}")))
+        is_known_publisher = trusted_host or same_publisher
         if parsed.scheme != "https" or not is_known_publisher or parsed.username or parsed.password:
             return ""
         if parsed.port not in (None, 443):
@@ -180,6 +184,18 @@ def _entry_image(entry):
             width = 0
         candidates.append((width, tag != "thumbnail", image_url))
     return max(candidates, default=(0, False, ""))[2]
+
+
+def _entry_video(entry):
+    """Return a direct HTTPS video enclosure supplied by a configured publisher RSS feed."""
+    for node in entry.iter():
+        if _local_name(node.tag) not in {"content", "enclosure"}:
+            continue
+        content_type = node.attrib.get("type", "").lower()
+        raw = node.attrib.get("url") or node.attrib.get("href")
+        if content_type.startswith("video/") and _safe_article_link(raw):
+            return raw[:2048]
+    return ""
 
 
 def _classify_headline(title, fallback):
@@ -224,7 +240,12 @@ def _fetch_feed(feed):
         if source_name and title.casefold().endswith(f" - {source_name}".casefold()):
             title = title[: -(len(source_name) + 3)].strip()
         published = _published_at(entry)
-        if not title or not link or not published or published.astimezone(BANGKOK_TZ).date() != today:
+        if not title or not link or not published:
+            continue
+        if feed.get("media_type") == "VIDEO":
+            if published < timezone.now() - timedelta(days=7):
+                continue
+        elif published.astimezone(BANGKOK_TZ).date() != today:
             continue
         if link in seen:
             continue
@@ -232,68 +253,24 @@ def _fetch_feed(feed):
         summary = _plain_text(_child_text(entry, "description", "summary", "content"), 1000) if feed.get("summary", True) else ""
         category = _classify_headline(title, feed["category"]) if feed.get("classify", False) else feed["category"]
         image_url = _entry_image(entry)
+        video_url = _entry_video(entry) or (link if feed.get("media_type") == "VIDEO" else "")
+        category_label = f"{CATEGORY_LABELS[category]} video" if feed.get("media_type") == "VIDEO" else CATEGORY_LABELS[category]
         items.append({
             "id": link,
             "title": title,
             "summary": summary,
             "image_url": image_url,
+            "video_url": video_url,
+            "media_type": feed.get("media_type", "ARTICLE"),
             "url": link,
             "source": source_name or feed["label"],
             "category": category,
-            "category_label": CATEGORY_LABELS[category],
+            "category_label": category_label,
             "region": feed.get("region", "world"),
             "region_label": CATEGORY_LABELS.get(feed.get("region", "world"), "World"),
             "published_at": published.isoformat(),
         })
         if len(items) >= MAX_ITEMS_PER_FEED:
-            break
-    items.sort(key=lambda item: item["published_at"], reverse=True)
-    return items
-
-
-def _fetch_video_feed(feed):
-    """Read today's videos from fixed, verified publisher YouTube channels."""
-    request = Request(
-        feed["url"],
-        headers={"User-Agent": "SatoshiCoreToday/1.0 (+https://chat.satoshicore.org)", "Accept": "application/atom+xml, application/xml, text/xml"},
-    )
-    with urlopen(request, timeout=FETCH_TIMEOUT_SECONDS) as response:
-        if response.status != 200:
-            raise URLError(f"Video feed returned HTTP {response.status}")
-        payload = response.read(MAX_FEED_BYTES + 1)
-    if len(payload) > MAX_FEED_BYTES:
-        raise ValueError("Video feed exceeded the configured size limit")
-
-    root = ET.fromstring(payload)
-    today = _today_bangkok()
-    items = []
-    seen = set()
-    for entry in (node for node in root.iter() if _local_name(node.tag) == "entry"):
-        video_id = _child_text(entry, "videoid")
-        if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id) or video_id in seen:
-            continue
-        title = _plain_text(_child_text(entry, "title"), 240)
-        published = _published_at(entry)
-        if not title or not published or published.astimezone(BANGKOK_TZ).date() != today:
-            continue
-        seen.add(video_id)
-        category = _classify_headline(title, feed["category"])
-        items.append({
-            "id": f"youtube:{video_id}",
-            "title": title,
-            "summary": _plain_text(_child_text(entry, "description"), 1000),
-            "image_url": f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
-            "video_id": video_id,
-            "video_provider": "youtube",
-            "url": f"https://www.youtube.com/watch?v={video_id}",
-            "source": feed["label"],
-            "category": category,
-            "category_label": CATEGORY_LABELS[category],
-            "region": feed["region"],
-            "region_label": CATEGORY_LABELS.get(feed["region"], "World"),
-            "published_at": published.isoformat(),
-        })
-        if len(items) >= MAX_VIDEO_ITEMS_PER_FEED:
             break
     items.sort(key=lambda item: item["published_at"], reverse=True)
     return items
@@ -336,10 +313,14 @@ def _fetch_global_news():
         country = str(article.get("sourcecountry") or "").strip().casefold()
         domain = _plain_text(article.get("domain"), 120) or "News publisher"
         category = _classify_headline(title, "thailand" if country in {"th", "thailand"} else "world")
+        image_url = _safe_image_link(article.get("socialimage"), publisher_domain=domain)
         items.append({
             "id": link,
             "title": title,
             "summary": "",
+            "image_url": image_url,
+            "video_url": "",
+            "media_type": "ARTICLE",
             "url": link,
             "source": domain,
             "category": category,
@@ -351,13 +332,30 @@ def _fetch_global_news():
     return items
 
 
+def refresh_today_cache():
+    """Fetch and cache the publisher feed; a shared lock prevents parallel refreshes."""
+    if not cache.add(REFRESH_LOCK_KEY, "1", timeout=REFRESH_LOCK_SECONDS):
+        cached = cache.get(FRESH_CACHE_KEY) or cache.get(STALE_CACHE_KEY)
+        if cached:
+            return cached
+        raise URLError("A news refresh is already in progress")
+    try:
+        fresh = _fetch_today_items()
+        if not fresh.get("items"):
+            raise URLError("News sources returned no current items")
+        cache.set(FRESH_CACHE_KEY, fresh, FRESH_TTL_SECONDS)
+        cache.set(STALE_CACHE_KEY, fresh, STALE_TTL_SECONDS)
+        return fresh
+    finally:
+        cache.delete(REFRESH_LOCK_KEY)
+
+
 def _fetch_today_items():
     items = []
     failures = 0
     successful_sources = set()
-    with ThreadPoolExecutor(max_workers=len(FEEDS) + len(VIDEO_FEEDS) + 1) as executor:
+    with ThreadPoolExecutor(max_workers=len(FEEDS) + 1) as executor:
         future_sources = {executor.submit(_fetch_feed, feed): feed for feed in FEEDS}
-        future_sources.update({executor.submit(_fetch_video_feed, feed): feed for feed in VIDEO_FEEDS})
         future_sources[executor.submit(_fetch_global_news)] = {"label": "GDELT Project", "region": "world", "global_source": True}
         successful_global_source = False
         successful_thailand_source = False
@@ -371,19 +369,10 @@ def _fetch_today_items():
                 successful_thailand_source |= source.get("region") == "thailand"
             except Exception:
                 failures += 1
-    if failures == len(FEEDS) + len(VIDEO_FEEDS) + 1:
+    if failures == len(FEEDS) + 1:
         raise URLError("All configured Today news sources are unavailable")
     unique = {item["url"]: item for item in items}
-    # Today is a visual news feed: omit text-only headlines rather than
-    # rendering a decorative fallback card when a publisher has no real media.
-    items = [
-        item for item in _rank_coverage(unique.values())
-        if item.get("image_url") or (
-            item.get("video_provider") == "youtube"
-            and re.fullmatch(r"[A-Za-z0-9_-]{11}", str(item.get("video_id", "")))
-        )
-    ]
-    items = _balance_categories(items)[:MAX_ITEMS]
+    items = _balance_categories(_rank_coverage(unique.values()))[:MAX_ITEMS]
     today = _today_bangkok()
     source_label = " · ".join(sorted(successful_sources)) or FEED_LABEL
     return {
@@ -413,11 +402,6 @@ def _rank_coverage(items):
             clusters.append({"normalized": normalized, "item": item, "sources": {source}})
         else:
             match["sources"].add(source)
-            # Keep a same-story video when a publisher's RSS headline matches
-            # a video-feed headline, rather than dropping the playable media.
-            for key in ("video_id", "video_provider", "image_url"):
-                if item.get(key) and not match["item"].get(key):
-                    match["item"][key] = item[key]
 
     ranked = []
     for cluster in clusters:
@@ -438,7 +422,17 @@ def _balance_categories(items):
     ordered_categories.extend(category for category in categories if category not in ordered_categories)
     balanced = []
     for category in ordered_categories:
-        balanced.extend(categories.get(category, [])[:MAX_ITEMS_PER_CATEGORY])
+        category_items = categories.get(category, [])
+        selected = category_items[:MAX_ITEMS_PER_CATEGORY]
+        # Preserve publisher videos for the mixed Social feed even when a
+        # category has more than the normal headline cap.
+        video = next((item for item in category_items if item.get("media_type") == "VIDEO"), None)
+        if video and video not in selected:
+            if selected:
+                selected[-1] = video
+            else:
+                selected = [video]
+        balanced.extend(selected)
     return balanced
 
 
@@ -454,7 +448,7 @@ class TodayNewsFeedAPIView(APIView):
         if cached:
             return Response(self._filtered(request, cached, stale=False))
         try:
-            fresh = _fetch_today_items()
+            fresh = refresh_today_cache()
         except Exception:
             stale = cache.get(STALE_CACHE_KEY)
             if stale:
@@ -463,9 +457,7 @@ class TodayNewsFeedAPIView(APIView):
                 {"detail": "Today's news source is temporarily unavailable.", "items": [], "source": FEED_LABEL},
                 status=503,
             )
-        cache.set(FRESH_CACHE_KEY, fresh, FRESH_TTL_SECONDS)
-        cache.set(STALE_CACHE_KEY, fresh, STALE_TTL_SECONDS)
-        return Response(self._filtered(request, fresh, stale=False))
+        return Response(self._filtered(request, fresh, stale=cache.get(FRESH_CACHE_KEY) is None))
 
     @staticmethod
     def _filtered(request, feed, *, stale):

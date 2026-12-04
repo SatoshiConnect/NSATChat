@@ -1,27 +1,28 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Activity, ArrowDownLeft, ArrowLeft, ArrowUpRight, Check, Copy, QrCode, RefreshCw, ShieldCheck, WalletCards } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Activity, ArrowDownLeft, ArrowLeft, ArrowUpRight, Check, Copy, QrCode, RefreshCw, ShieldCheck, WalletCards, X } from "lucide-react";
 import { walletApi } from "./api";
 import { useApp } from "../../components/layout/AppContext";
 import { toast } from "../../services/toast";
-import { generateWalletKeypair, readKeystoreMeta, saveEncryptedWallet, unlockEncryptedWallet } from "./keystore";
+import { generateWalletKeypair, readEncryptedWalletRecord, readKeystoreMeta, saveDeviceEncryptedWallet, saveEncryptedWallet, saveEncryptedWalletRecord, unlockEncryptedWallet, unlockEncryptedWalletRecord } from "./keystore";
+import { walletAddressStorageKey } from "./storageKeys";
 import { readWalletLinkChallenge, signWalletLinkChallenge } from "./walletLink";
 import { buildSignedPayment, buildSignedSelfOpen, paymentPreflight, parsePositiveAmount } from "./transaction";
 import { createWalletReceiptMessage } from "./paymentRequest";
 import { sendText } from "../../store/actions";
+import { useStore } from "../../store/store";
 import MarketplaceCheckout from "./MarketplaceCheckout";
 
 const ADDRESS_RE = /^G[A-Z2-7]{55}$/;
-const ADDRESS_KEY = "satoshicore:messenger-wallet-address:v1";
 const MAINNET = "NSAT Mainnet ; October 2026 ; bc3098829fffc717";
 
-function loadAddress() {
+function loadAddress(ownerId) {
   try {
-    const value = window.localStorage.getItem(ADDRESS_KEY) || "";
+    const value = window.localStorage.getItem(walletAddressStorageKey(ownerId)) || "";
     if (ADDRESS_RE.test(value)) return value;
   } catch {
     // Continue with the encrypted keystore metadata when local storage is unavailable.
   }
-  return readKeystoreMeta()?.address || "";
+  return readKeystoreMeta({ ownerId })?.address || "";
 }
 
 function exactAmount(value) {
@@ -40,6 +41,11 @@ function formatDate(epoch) {
   }).format(date);
 }
 
+function hasPendingGoogleWalletSetup() {
+  try { return window.sessionStorage.getItem("satoshicore:wallet-first-login") === "1"; }
+  catch { return false; }
+}
+
 /**
  * NSATChat's first-party wallet surface. This is a new Messenger feature, not
  * an embedded route from wallet.satoshicore.org. Signing stays in this
@@ -47,14 +53,18 @@ function formatDate(epoch) {
  */
 export default function WalletPanel({ launch = null }) {
   const app = useApp();
+  const ownerId = useStore((state) => state.me?.id);
+  const addressKey = walletAddressStorageKey(ownerId);
   const [section, setSection] = useState(launch?.view === "send" ? "send" : launch?.view === "receive" ? "receive" : "overview");
-  const [address, setAddress] = useState(loadAddress);
+  const [address, setAddress] = useState(() => loadAddress(ownerId));
+  const initialAddressRef = useRef(address);
   const [ownsWallet, setOwnsWallet] = useState(() => {
-    const ownedAddress = readKeystoreMeta()?.address;
-    return Boolean(ownedAddress && ownedAddress === loadAddress());
+    const ownedAddress = readKeystoreMeta({ ownerId })?.address;
+    return Boolean(ownedAddress && ownedAddress === loadAddress(ownerId));
   });
   const [unlocked, setUnlocked] = useState(false);
   const [keyFlow, setKeyFlow] = useState("");
+  const [autoWalletSetup, setAutoWalletSetup] = useState(hasPendingGoogleWalletSetup);
   const [pendingWallet, setPendingWallet] = useState(null);
   const [recoveryKey, setRecoveryKey] = useState("");
   const [walletPassword, setWalletPassword] = useState("");
@@ -77,11 +87,56 @@ export default function WalletPanel({ launch = null }) {
   const [selfOpenBusy, setSelfOpenBusy] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [accountLink, setAccountLink] = useState({ loading: true, connected: false, address: "", error: "" });
+  const [accountLinkExpanded, setAccountLinkExpanded] = useState(false);
+  const [cloudBackup, setCloudBackup] = useState({ loading: true, available: false, synced: false });
+  const [cloudBackupRecord, setCloudBackupRecord] = useState(null);
   const [linkBusy, setLinkBusy] = useState(false);
   const [confirmUnlink, setConfirmUnlink] = useState(false);
+  const [selectedActivity, setSelectedActivity] = useState(null);
+  const [activityStatus, setActivityStatus] = useState(null);
   const signingSecretRef = useRef("");
   const postedReceiptHashesRef = useRef(new Set());
   const walletUnlockRef = useRef(null);
+
+  const provisionGoogleWallet = useCallback(async () => {
+    const generated = generateWalletKeypair();
+    setAutoWalletSetup(true);
+    setKeyBusy(true);
+    setKeyError("");
+    try {
+      const saved = await saveDeviceEncryptedWallet(generated.secret, { ownerId });
+      signingSecretRef.current = generated.secret;
+      setAddress(saved.address);
+      initialAddressRef.current = saved.address;
+      setOwnsWallet(true);
+      setUnlocked(true);
+      setKeyFlow("");
+      setPendingWallet(null);
+      setCloudBackup({ loading: false, available: true, synced: false });
+      try { window.localStorage.setItem(addressKey, saved.address); } catch { /* encrypted keystore remains authoritative */ }
+
+      try {
+        const challengeResponse = await walletApi.linkStart();
+        const { token, message } = readWalletLinkChallenge(challengeResponse.wallet_url);
+        const signature = signWalletLinkChallenge(generated.secret, saved.address, message);
+        const linked = await walletApi.linkConfirm(token, saved.address, signature);
+        setAccountLink({ loading: false, connected: Boolean(linked.connected), address: linked.address || saved.address, error: "" });
+      } catch {
+        setAccountLink({ loading: false, connected: false, address: "", error: "Wallet was created on this device but account linking could not finish. Retry from Manage wallet." });
+      } finally {
+        signingSecretRef.current = "";
+        setUnlocked(false);
+      }
+      return true;
+    } catch {
+      setPendingWallet(generated);
+      setKeyFlow("create");
+      setKeyError("Automatic device protection is unavailable in this browser. Secure this generated wallet with a recovery password to continue.");
+      return false;
+    } finally {
+      setKeyBusy(false);
+    }
+  }, [addressKey, ownerId]);
 
   useEffect(() => () => { signingSecretRef.current = ""; }, []);
 
@@ -90,16 +145,79 @@ export default function WalletPanel({ launch = null }) {
   }, [keyFlow]);
 
   useEffect(() => {
+    if (!selectedActivity) return undefined;
+    const closeOnEscape = (event) => { if (event.key === "Escape") setSelectedActivity(null); };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [selectedActivity]);
+
+  useEffect(() => {
     let active = true;
-    walletApi.linkMe()
+    let firstGoogleLogin = false;
+    let googleRecoveryLogin = false;
+    try {
+      firstGoogleLogin = window.sessionStorage.getItem("satoshicore:wallet-first-login") === "1";
+      googleRecoveryLogin = window.sessionStorage.getItem("satoshicore:wallet-google-recovery") === "1";
+    } catch { /* no automatic first-run hint */ }
+    walletApi.linkMe().catch(() => null)
+      .then((linkedAccount) => {
+        if (active) {
+          setAccountLink(linkedAccount
+            ? { loading: false, connected: Boolean(linkedAccount.connected), address: linkedAccount.address || "", error: "" }
+            : { loading: false, connected: false, address: "", error: "Wallet account status is temporarily unavailable." });
+        }
+        if (active && linkedAccount?.connected && linkedAccount.address && !initialAddressRef.current) {
+          const legacyWallet = readKeystoreMeta({ ownerId, expectedAddress: linkedAccount.address });
+          if (legacyWallet) {
+            initialAddressRef.current = legacyWallet.address;
+            setAddress(legacyWallet.address);
+            setOwnsWallet(true);
+            try { window.localStorage.setItem(addressKey, legacyWallet.address); } catch { /* scoped keystore is authoritative */ }
+          }
+        }
+        return walletApi.backupMe();
+      })
       .then((result) => {
-        if (active) setAccountLink({ loading: false, connected: Boolean(result.connected), address: result.address || "", error: "" });
+        if (!active) return;
+        const hasDeviceWallet = Boolean(readKeystoreMeta({ ownerId }) || loadAddress(ownerId));
+        if (firstGoogleLogin) {
+          try { window.sessionStorage.removeItem("satoshicore:wallet-first-login"); } catch { /* ignore */ }
+        }
+        if (googleRecoveryLogin) {
+          try { window.sessionStorage.removeItem("satoshicore:wallet-google-recovery"); } catch { /* ignore */ }
+        }
+        const backup = result?.backup;
+        setCloudBackup({ loading: false, available: Boolean(result?.available), synced: Boolean(backup) });
+        if (backup && !hasDeviceWallet) {
+          setAutoWalletSetup(false);
+          setKeyBusy(false);
+          setCloudBackupRecord(backup);
+          setKeyFlow("cloud-restore");
+        } else if (!hasDeviceWallet && firstGoogleLogin) {
+          void provisionGoogleWallet();
+        } else {
+          setAutoWalletSetup(false);
+          setKeyBusy(false);
+        }
       })
       .catch(() => {
-        if (active) setAccountLink({ loading: false, connected: false, address: "", error: "Wallet account status is temporarily unavailable." });
+        if (!active) return;
+        if (firstGoogleLogin) {
+          try { window.sessionStorage.removeItem("satoshicore:wallet-first-login"); } catch { /* ignore */ }
+        }
+        if (googleRecoveryLogin) {
+          try { window.sessionStorage.removeItem("satoshicore:wallet-google-recovery"); } catch { /* ignore */ }
+        }
+        setCloudBackup({ loading: false, available: false, synced: false });
+        if (!readKeystoreMeta({ ownerId }) && !loadAddress(ownerId) && firstGoogleLogin) {
+          void provisionGoogleWallet();
+        } else {
+          setAutoWalletSetup(false);
+          setKeyBusy(false);
+        }
       });
     return () => { active = false; };
-  }, []);
+  }, [addressKey, ownerId, provisionGoogleWallet]);
 
   useEffect(() => {
     let active = true;
@@ -168,12 +286,12 @@ export default function WalletPanel({ launch = null }) {
       setError("Enter a valid NSAT public address (starts with G).");
       return;
     }
-    try { window.localStorage.setItem(ADDRESS_KEY, value); } catch { /* The view still works for this session. */ }
+    try { window.localStorage.setItem(addressKey, value); } catch { /* The view still works for this session. */ }
     setWallet(null);
     setQr("");
     setError("");
     setAddress(value);
-    setOwnsWallet(readKeystoreMeta()?.address === value);
+    setOwnsWallet(readKeystoreMeta({ ownerId })?.address === value);
     setAddressInput("");
   };
 
@@ -200,18 +318,37 @@ export default function WalletPanel({ launch = null }) {
     setKeyBusy(true);
     setKeyError("");
     try {
-      const saved = await saveEncryptedWallet(secret, walletPassword);
+      const saved = await saveEncryptedWallet(secret, walletPassword, { ownerId });
       signingSecretRef.current = secret;
       setAddress(saved.address);
       setOwnsWallet(true);
       setUnlocked(true);
-      try { window.localStorage.setItem(ADDRESS_KEY, saved.address); } catch { /* Keystore remains the source of truth. */ }
+      try { window.localStorage.setItem(addressKey, saved.address); } catch { /* Keystore remains the source of truth. */ }
       setKeyFlow("");
       setPendingWallet(null);
       setRecoveryKey("");
       setWalletPassword("");
       setPasswordConfirm("");
       setSection("overview");
+      try {
+        await walletApi.saveBackup(saved.record);
+        setCloudBackup({ loading: false, available: true, synced: true });
+      } catch (failure) {
+        setCloudBackup((current) => ({ ...current, loading: false, synced: false }));
+        const code = failure?.response?.data?.code;
+        setKeyError(code === "google_account_required"
+          ? "Wallet is saved on this device. Sign in with Google to enable encrypted cross-device recovery; keep the recovery key safe until then."
+          : "Wallet is saved on this device, but its encrypted Google backup could not sync. Keep the recovery key safe and try again when online.");
+      }
+      try {
+        const challengeResponse = await walletApi.linkStart();
+        const { token, message } = readWalletLinkChallenge(challengeResponse.wallet_url);
+        const signature = signWalletLinkChallenge(secret, saved.address, message);
+        const linked = await walletApi.linkConfirm(token, saved.address, signature);
+        setAccountLink({ loading: false, connected: Boolean(linked.connected), address: linked.address || saved.address, error: "" });
+      } catch {
+        setAccountLink({ loading: false, connected: false, address: "", error: "Wallet created. Connect it to your account to enable verified purchases and chat transfers." });
+      }
     } catch (failure) {
       setKeyError(failure?.message === "wallet_password_invalid" ? "Use a password with at least 10 characters." : "The wallet could not be secured on this device. Check storage and try again.");
     } finally {
@@ -229,6 +366,59 @@ export default function WalletPanel({ launch = null }) {
     await persistWallet(pendingWallet.secret);
   };
 
+  const beginRecoveryBackup = async () => {
+    setKeyError("");
+    let secret = signingSecretRef.current;
+    if (!secret) {
+      try {
+        const restored = await unlockEncryptedWallet("", { ownerId });
+        secret = restored.secret;
+        signingSecretRef.current = secret;
+        setUnlocked(true);
+      } catch {
+        setKeyError("Unlock this wallet before creating its encrypted Google backup.");
+        setKeyFlow("unlock");
+        return;
+      }
+    }
+    setPendingWallet({ address, secret });
+    setBackupConfirmed(false);
+    setWalletPassword("");
+    setPasswordConfirm("");
+    setKeyFlow("backup");
+  };
+
+  const submitRecoveryBackup = async (event) => {
+    event.preventDefault();
+    if (!pendingWallet || !backupConfirmed) return;
+    if (walletPassword !== passwordConfirm) {
+      setKeyError("The passwords do not match.");
+      return;
+    }
+    setKeyBusy(true);
+    setKeyError("");
+    try {
+      const saved = await saveEncryptedWallet(pendingWallet.secret, walletPassword, { ownerId });
+      await walletApi.saveBackup(saved.record);
+      signingSecretRef.current = pendingWallet.secret;
+      setCloudBackup({ loading: false, available: true, synced: true });
+      setPendingWallet(null);
+      setWalletPassword("");
+      setPasswordConfirm("");
+      setKeyFlow("");
+      toast.success("Encrypted Google wallet backup is ready.");
+    } catch (failure) {
+      const code = failure?.response?.data?.code;
+      setKeyError(failure?.message === "wallet_password_invalid"
+        ? "Use a password with at least 10 characters."
+        : code === "google_account_required"
+          ? "Sign in with Google to save this encrypted wallet backup."
+          : "The encrypted backup could not be saved. Your wallet remains on this device; try again when online.");
+    } finally {
+      setKeyBusy(false);
+    }
+  };
+
   const submitRestoreWallet = async (event) => {
     event.preventDefault();
     setKeyError("");
@@ -244,13 +434,44 @@ export default function WalletPanel({ launch = null }) {
     setKeyBusy(true);
     setKeyError("");
     try {
-      const restored = await unlockEncryptedWallet(walletPassword);
+      const restored = await unlockEncryptedWallet(walletPassword, { ownerId });
       signingSecretRef.current = restored.secret;
       setUnlocked(true);
+      if (cloudBackup.available && !cloudBackup.synced && accountLink.connected && accountLink.address === restored.address) {
+        const record = readEncryptedWalletRecord({ ownerId });
+        if (record) {
+          try {
+            await walletApi.saveBackup(record);
+            setCloudBackup({ loading: false, available: true, synced: true });
+          } catch { setCloudBackup((current) => ({ ...current, synced: false })); }
+        }
+      }
       setWalletPassword("");
       setKeyFlow("");
     } catch {
       setKeyError("That password did not unlock this wallet.");
+    } finally {
+      setKeyBusy(false);
+    }
+  };
+
+  const submitCloudRestore = async (event) => {
+    event.preventDefault();
+    if (!cloudBackupRecord) return;
+    setKeyBusy(true);
+    setKeyError("");
+    try {
+      const restored = await unlockEncryptedWalletRecord(walletPassword, cloudBackupRecord);
+      saveEncryptedWalletRecord(cloudBackupRecord, { ownerId });
+      signingSecretRef.current = restored.secret;
+      setAddress(restored.address);
+      setOwnsWallet(true);
+      setUnlocked(true);
+      try { window.localStorage.setItem(addressKey, restored.address); } catch { /* keystore remains saved */ }
+      setWalletPassword("");
+      setKeyFlow("");
+    } catch {
+      setKeyError("That wallet password could not decrypt the Google backup.");
     } finally {
       setKeyBusy(false);
     }
@@ -281,6 +502,15 @@ export default function WalletPanel({ launch = null }) {
       const signature = signWalletLinkChallenge(signingSecretRef.current, address, message);
       const result = await walletApi.linkConfirm(token, address, signature);
       setAccountLink({ loading: false, connected: Boolean(result.connected), address: result.address || address, error: "" });
+      if (cloudBackup.available && !cloudBackup.synced) {
+        const record = readEncryptedWalletRecord({ ownerId });
+        if (record?.address === address) {
+          try {
+            await walletApi.saveBackup(record);
+            setCloudBackup({ loading: false, available: true, synced: true });
+          } catch { setCloudBackup((current) => ({ ...current, synced: false })); }
+        }
+      }
       toast.success("NSAT wallet connected to your SatoshiCore account.");
     } catch (failure) {
       const code = failure?.response?.data?.code || failure?.message || "";
@@ -376,6 +606,41 @@ export default function WalletPanel({ launch = null }) {
       await new Promise((resolve) => window.setTimeout(resolve, 2_000));
     } while (Date.now() < deadline);
     setTxStatus((current) => current?.hash === hash && current.state === "pending" ? { ...current, state: "unknown", submittedAt } : current);
+  };
+
+  const checkActivityStatus = async (item) => {
+    setActivityStatus((current) => ({
+      hash: item.hash,
+      loading: true,
+      status: current?.hash === item.hash ? current.status : item.success ? "confirmed" : "unknown",
+      ledger: current?.hash === item.hash ? current.ledger : item.ledger,
+      result_code: current?.hash === item.hash ? current.result_code : item.result_code,
+      error: "",
+    }));
+    try {
+      const result = await walletApi.confirmation(item.hash, item.close_time);
+      const statusValue = result.status === "confirmed" && result.success === false ? "failed" : result.status;
+      setActivityStatus((current) => current?.hash === item.hash ? {
+        hash: item.hash,
+        loading: false,
+        status: statusValue,
+        ledger: result.ledger,
+        result_code: result.result_code,
+        reason: result.reason,
+        error: "",
+      } : current);
+    } catch {
+      setActivityStatus((current) => current?.hash === item.hash ? {
+        ...current,
+        loading: false,
+        error: "Could not refresh chain status. Showing the latest activity data available.",
+      } : current);
+    }
+  };
+
+  const openActivityDetails = (item) => {
+    setSelectedActivity(item);
+    void checkActivityStatus(item);
   };
 
   const submitTransfer = async () => {
@@ -495,7 +760,7 @@ export default function WalletPanel({ launch = null }) {
   };
 
   if (launch?.orderId) {
-    return <MarketplaceCheckout orderId={launch.orderId} onDone={() => app.setSection("marketplace")} />;
+    return <MarketplaceCheckout orderId={launch.orderId} onDone={() => app.setSection(launch.checkoutReturnSection || "marketplace")} />;
   }
 
   const actions = [
@@ -517,24 +782,45 @@ export default function WalletPanel({ launch = null }) {
       </header>
 
       <div className="wallet-native__body">
-        {!address ? (
+        {keyFlow === "backup" && pendingWallet ? <form className="wallet-native__key-form" onSubmit={submitRecoveryBackup}>
+          <h2>Back up your wallet</h2>
+          <p>Your wallet is already created and linked. Save this recovery key to restore it on another device. The Google backup is encrypted with the password you choose below.</p>
+          <code className="wallet-native__recovery-key">{pendingWallet.secret}</code>
+          <label className="wallet-native__check"><input type="checkbox" checked={backupConfirmed} onChange={(event) => setBackupConfirmed(event.target.checked)} /> I saved this recovery key somewhere safe.</label>
+          <label>Wallet recovery password<input type="password" autoComplete="new-password" minLength={10} value={walletPassword} onChange={(event) => setWalletPassword(event.target.value)} placeholder="At least 10 characters" required /></label>
+          <label>Confirm password<input type="password" autoComplete="new-password" value={passwordConfirm} onChange={(event) => setPasswordConfirm(event.target.value)} required /></label>
+          <div className="wallet-native__key-buttons"><button type="button" className="btn btn--secondary" onClick={() => { setKeyFlow(""); setPendingWallet(null); }}>Do this later</button><button type="submit" className="btn btn--primary" disabled={!backupConfirmed || keyBusy}>{keyBusy ? "Saving encrypted backup…" : "Save backup"}</button></div>
+          {keyError ? <p className="wallet-native__error" role="alert">{keyError}</p> : null}
+        </form> : !address ? (
           <div className="wallet-native__welcome">
             <div className="wallet-native__mark"><WalletCards size={30} /></div>
             <p className="wallet-native__eyebrow">SATOSHICORE WALLET</p>
             <h1>Your NSAT wallet, inside chat</h1>
             <p className="wallet-native__lead">Create a device-secured wallet, restore one, or watch a public address.</p>
-            {!keyFlow ? <div className="wallet-native__key-actions">
+            {autoWalletSetup ? <p className="wallet-native__privacy" role="status">Setting up your NSAT wallet automatically for this Google account…</p> : null}
+            {!keyFlow && !autoWalletSetup ? <div className="wallet-native__key-actions">
               <button type="button" className="btn btn--primary" onClick={beginCreateWallet}>Create new wallet</button>
               <button type="button" className="btn btn--secondary" onClick={() => { setKeyError(""); setKeyFlow("restore"); }}>Restore with recovery key</button>
               <button type="button" className="wallet-native__text-button" onClick={() => setKeyFlow("watch")}>View a public address</button>
             </div> : null}
 
+            {keyFlow === "cloud-restore" && cloudBackupRecord ? <form className="wallet-native__key-form" onSubmit={submitCloudRestore}>
+              <h2>Restore wallet with Google</h2>
+              <p>This encrypted backup belongs to your signed-in Google account. Enter the wallet password you created when setting it up; Google sign-in alone cannot decrypt the key.</p>
+              <p className="wallet-native__privacy">Address: {shortAddress(cloudBackupRecord.address)} · The server only returns encrypted data.</p>
+              <label>Wallet recovery password<input type="password" autoComplete="current-password" value={walletPassword} onChange={(event) => setWalletPassword(event.target.value)} required /></label>
+              <div className="wallet-native__key-buttons"><button type="button" className="btn btn--secondary" onClick={() => setKeyFlow("")}>Cancel</button><button type="submit" className="btn btn--primary" disabled={keyBusy}>{keyBusy ? "Decrypting…" : "Restore wallet"}</button></div>
+              {keyError ? <p className="wallet-native__error" role="alert">{keyError}</p> : null}
+            </form> : null}
+
+            {cloudBackup.loading ? <p className="wallet-native__privacy">Checking for a wallet backup linked to this Google account…</p> : null}
+
             {keyFlow === "create" && pendingWallet ? <form className="wallet-native__key-form" onSubmit={submitCreateWallet}>
               <h2>Back up your recovery key</h2>
-              <p>This key controls the wallet. Anyone with it can spend the funds. Save it somewhere private; it will only be shown here now.</p>
+              <p>Your wallet is generated automatically for this new account. This key controls the funds; save it somewhere private. Google backup is encrypted with the wallet password you choose below.</p>
               <code className="wallet-native__recovery-key">{pendingWallet.secret}</code>
               <label className="wallet-native__check"><input type="checkbox" checked={backupConfirmed} onChange={(event) => setBackupConfirmed(event.target.checked)} /> I saved this recovery key somewhere safe.</label>
-              <label>Create wallet password on this device<input type="password" autoComplete="new-password" minLength={10} value={walletPassword} onChange={(event) => setWalletPassword(event.target.value)} placeholder="At least 10 characters" required /></label>
+              <label>Wallet recovery password<input type="password" autoComplete="new-password" minLength={10} value={walletPassword} onChange={(event) => setWalletPassword(event.target.value)} placeholder="At least 10 characters" required /></label>
               <label>Confirm password<input type="password" autoComplete="new-password" value={passwordConfirm} onChange={(event) => setPasswordConfirm(event.target.value)} required /></label>
               <div className="wallet-native__key-buttons"><button type="button" className="btn btn--secondary" onClick={() => { setKeyFlow(""); setPendingWallet(null); }}>Cancel</button><button type="submit" className="btn btn--primary" disabled={!backupConfirmed || keyBusy}>{keyBusy ? "Securing…" : "Secure wallet"}</button></div>
             </form> : null}
@@ -542,7 +828,7 @@ export default function WalletPanel({ launch = null }) {
             {keyFlow === "restore" ? <form className="wallet-native__key-form" onSubmit={submitRestoreWallet}>
               <h2>Restore wallet</h2>
               <label>Recovery key<input value={recoveryKey} onChange={(event) => setRecoveryKey(event.target.value)} placeholder="S…" autoCapitalize="characters" autoComplete="off" spellCheck="false" required /></label>
-              <label>Create wallet password on this device<input type="password" autoComplete="new-password" minLength={10} value={walletPassword} onChange={(event) => setWalletPassword(event.target.value)} required /></label>
+              <label>Create wallet password<input type="password" autoComplete="new-password" minLength={10} value={walletPassword} onChange={(event) => setWalletPassword(event.target.value)} required /></label>
               <label>Confirm password<input type="password" autoComplete="new-password" value={passwordConfirm} onChange={(event) => setPasswordConfirm(event.target.value)} required /></label>
               <div className="wallet-native__key-buttons"><button type="button" className="btn btn--secondary" onClick={() => setKeyFlow("")}>Cancel</button><button type="submit" className="btn btn--primary" disabled={keyBusy}>{keyBusy ? "Restoring…" : "Restore wallet"}</button></div>
             </form> : null}
@@ -576,26 +862,38 @@ export default function WalletPanel({ launch = null }) {
               {ownsWallet ? <button type="button" className="wallet-native__lock-button" onClick={() => unlocked ? lockWallet() : (setKeyError(""), setKeyFlow("unlock"))}>{unlocked ? "Lock" : "Unlock"}</button> : null}
             </div>
 
-            <div className="wallet-native__account-link" role="status">
-              <div>
-                <strong>{accountLink.loading ? "Checking account connection…" : accountLink.connected ? "Wallet linked to your account" : "Wallet not linked to your account"}</strong>
+            <div className={`wallet-native__account-link${accountLinkExpanded ? " is-expanded" : ""}`}>
+              <div className="wallet-native__account-summary" role="status">
+                <strong>{accountLink.loading ? "Checking account connection…" : accountLink.connected ? "Wallet linked" : "Wallet not linked"}</strong>
+                <button type="button" className="wallet-native__text-button" aria-expanded={accountLinkExpanded} onClick={() => setAccountLinkExpanded((expanded) => !expanded)}>
+                  {accountLinkExpanded ? "Done" : "Manage"}
+                </button>
+              </div>
+              {accountLinkExpanded ? <div className="wallet-native__account-details">
                 <span>{accountLink.connected && accountLink.address === address
                   ? "Marketplace purchases and chat transfers can use this verified address."
                   : accountLink.connected
                     ? `Linked address ${shortAddress(accountLink.address)} differs from this device wallet.`
                     : "Link this wallet to buy marketplace items and enable verified wallet features in chat."}</span>
                 {accountLink.error ? <span className="wallet-native__link-error">{accountLink.error}</span> : null}
-              </div>
-              {accountLink.connected ? (
-                confirmUnlink ? <div className="wallet-native__link-actions"><button type="button" className="wallet-native__text-button" onClick={() => setConfirmUnlink(false)}>Keep linked</button><button type="button" className="wallet-native__text-button is-danger" onClick={disconnectWalletFromAccount} disabled={linkBusy}>Disconnect</button></div>
-                  : <button type="button" className="wallet-native__text-button" onClick={() => setConfirmUnlink(true)}>Disconnect</button>
-              ) : !accountLink.connected ? (
-                <button type="button" className="btn btn--secondary" onClick={connectWalletToAccount} disabled={linkBusy || accountLink.loading}>{linkBusy ? "Connecting…" : unlocked ? "Connect wallet" : "Unlock & connect"}</button>
-              ) : null}
+                {accountLink.connected
+                  ? confirmUnlink ? <div className="wallet-native__link-actions"><button type="button" className="wallet-native__text-button" onClick={() => setConfirmUnlink(false)}>Keep linked</button><button type="button" className="wallet-native__text-button is-danger" onClick={disconnectWalletFromAccount} disabled={linkBusy}>Disconnect</button></div>
+                    : <button type="button" className="wallet-native__text-button" onClick={() => setConfirmUnlink(true)}>Disconnect</button>
+                  : <button type="button" className="btn btn--secondary" onClick={connectWalletToAccount} disabled={linkBusy || accountLink.loading}>{linkBusy ? "Connecting…" : unlocked ? "Connect wallet" : "Unlock & connect"}</button>}
+              </div> : null}
             </div>
+            {cloudBackup.synced ? <p className="wallet-native__privacy">Encrypted Google wallet backup is up to date.</p>
+              : cloudBackup.available ? <>
+                <p className="wallet-native__privacy">{readKeystoreMeta({ ownerId })?.deviceProtected ? "This wallet is protected on this device. Set up an encrypted Google backup to restore it on another device." : "Google backup is not synced yet. Unlock the wallet while online to sync its encrypted backup."}</p>
+                {ownsWallet ? <button type="button" className="wallet-native__text-button" onClick={beginRecoveryBackup}>Set up encrypted Google backup</button> : null}
+              </>
+                : null}
+            {keyError ? <p className="wallet-native__error" role="alert">{keyError}</p> : null}
 
             {keyFlow === "unlock" ? <form ref={walletUnlockRef} className="wallet-native__inline-unlock wallet-native__inline-unlock--top" onSubmit={submitUnlockWallet}>
-              <label>Wallet password on this device<input type="password" autoComplete="current-password" value={walletPassword} onChange={(event) => setWalletPassword(event.target.value)} required /></label>
+              {readKeystoreMeta({ ownerId })?.deviceProtected
+                ? <p className="wallet-native__privacy">This wallet can be unlocked only on this device.</p>
+                : <label>Wallet password on this device<input type="password" autoComplete="current-password" value={walletPassword} onChange={(event) => setWalletPassword(event.target.value)} required /></label>}
               <p className="wallet-native__privacy">This unlocks your locally encrypted signing key; it does not sign in to chat or send your password to the server.</p>
               <button type="submit" className="btn btn--primary" disabled={keyBusy}>{keyBusy ? "Unlocking…" : "Unlock"}</button>
               {keyError ? <p className="wallet-native__error" role="alert">{keyError}</p> : null}
@@ -618,7 +916,7 @@ export default function WalletPanel({ launch = null }) {
 
             <div className="wallet-native__actions">
               {actions.map(({ key, label, icon: Icon }) => (
-                <button type="button" key={key} className={section === key ? "is-active" : ""} onClick={() => setSection(key)}>
+                <button type="button" key={key} className={section === key ? "is-active" : ""} aria-label={key === "activity" && section === "activity" ? "Return to wallet overview" : label} onClick={() => setSection((current) => key === "activity" && current === "activity" ? "overview" : key)}>
                   <span><Icon size={20} /></span>{label}
                 </button>
               ))}
@@ -629,15 +927,15 @@ export default function WalletPanel({ launch = null }) {
             {section === "overview" ? (
               <section className="wallet-native__activity">
                 <div className="wallet-native__section-title"><h2>Recent activity</h2><button type="button" onClick={() => setSection("activity")}>See all</button></div>
-                {history.length ? history.slice(0, 5).map((item) => <ActivityRow key={item.hash} item={item} />) : <div className="wallet-native__empty">{busy ? "Loading activity…" : "No transactions to show yet."}</div>}
+                {history.length ? history.slice(0, 5).map((item) => <ActivityRow key={item.hash} item={item} onClick={() => openActivityDetails(item)} />) : <div className="wallet-native__empty">{busy ? "Loading activity…" : "No transactions to show yet."}</div>}
               </section>
             ) : null}
 
             {section === "activity" ? (
               <section className="wallet-native__activity">
-                <div className="wallet-native__section-title"><h2>Activity</h2><span>{history.length} transactions</span></div>
+                <div className="wallet-native__section-title"><h2>Activity</h2><button type="button" className="wallet-native__activity-back" onClick={() => setSection("overview")}><ArrowLeft size={16} /> Wallet overview</button></div>
                 {wallet?.history_status === "unavailable" ? <div className="wallet-native__notice">Transaction history is temporarily unavailable. The balance above is read from Mainnet.</div> : null}
-                {history.length ? history.map((item) => <ActivityRow key={item.hash} item={item} />) : <div className="wallet-native__empty">{busy ? "Loading activity…" : "No transactions to show yet."}</div>}
+                {history.length ? history.map((item) => <ActivityRow key={item.hash} item={item} onClick={() => openActivityDetails(item)} />) : <div className="wallet-native__empty">{busy ? "Loading activity…" : "No transactions to show yet."}</div>}
               </section>
             ) : null}
 
@@ -674,12 +972,36 @@ export default function WalletPanel({ launch = null }) {
               </section>
             ) : null}
 
+            {selectedActivity ? <div className="wallet-native__activity-dialog" role="presentation" onClick={() => setSelectedActivity(null)}>
+              <section className="wallet-native__activity-dialog-card" role="dialog" aria-modal="true" aria-labelledby="wallet-activity-dialog-title" onClick={(event) => event.stopPropagation()}>
+                <div className="wallet-native__activity-dialog-heading"><h2 id="wallet-activity-dialog-title">Transaction details</h2><button type="button" className="wallet-native__icon-button" aria-label="Close transaction details" onClick={() => setSelectedActivity(null)}><X size={20} /></button></div>
+                <div className="wallet-native__activity-dialog-status">
+                  <span className={`wallet-native__status-indicator is-${activityStatus?.status || "unknown"}`} />
+                  <strong>{activityStatus?.loading ? "Checking NSAT Mainnet…" : activityStatus?.status === "confirmed" ? "Confirmed on NSAT Mainnet" : activityStatus?.status === "failed" ? "Failed on NSAT Mainnet" : activityStatus?.status === "pending" ? "Pending on NSAT Mainnet" : activityStatus?.status === "not_found" ? "Not found on NSAT Mainnet" : "Status unavailable"}</strong>
+                </div>
+                {activityStatus?.error ? <p className="wallet-native__activity-dialog-error" role="status">{activityStatus.error}</p> : null}
+                <dl className="wallet-native__activity-facts">
+                  <div><dt>Amount</dt><dd>{selectedActivity.direction === "in" ? "+" : selectedActivity.direction === "out" ? "−" : ""}{exactAmount(selectedActivity.amount)} NSAT</dd></div>
+                  <div><dt>Type</dt><dd>{selectedActivity.direction === "in" ? "Received" : selectedActivity.direction === "out" ? "Sent" : "Self transfer"}</dd></div>
+                  <div><dt>Date</dt><dd>{formatDate(selectedActivity.close_time)}</dd></div>
+                  {selectedActivity.counterparty ? <div><dt>Address</dt><dd>{selectedActivity.counterparty}</dd></div> : null}
+                  {activityStatus?.ledger ? <div><dt>Ledger</dt><dd>#{activityStatus.ledger}</dd></div> : null}
+                  {activityStatus?.result_code ? <div><dt>Result</dt><dd>{activityStatus.result_code}</dd></div> : null}
+                  <div className="wallet-native__activity-hash"><dt>Transaction hash</dt><dd>{selectedActivity.hash}</dd></div>
+                </dl>
+                <div className="wallet-native__activity-dialog-actions">
+                  <button type="button" className="btn btn--secondary" onClick={() => void checkActivityStatus(selectedActivity)} disabled={activityStatus?.loading}><RefreshCw size={16} className={activityStatus?.loading ? "is-spinning" : ""} /> Refresh status</button>
+                  <button type="button" className="btn btn--primary" onClick={() => setSelectedActivity(null)}>Done</button>
+                </div>
+              </section>
+            </div> : null}
+
             {selfOpenReview ? <div className="wallet-native__review" role="dialog" aria-modal="true" aria-label="Review free wallet activation">
               <h3>Open this wallet for free?</h3><dl><div><dt>Wallet</dt><dd>{shortAddress(address)}</dd></div><div><dt>Starting balance</dt><dd>0 NSAT</dd></div><div><dt>Network fee</dt><dd>0 NSAT</dd></div><div><dt>Mainnet ledger version</dt><dd>{selfOpenReview.protocol_version}</dd></div></dl>
               <p>This signs only the NSAT Core self-open operation for this wallet. It sends no NSAT and the private key stays on this device.</p>
               <div className="wallet-native__key-buttons"><button type="button" className="btn btn--secondary" onClick={() => setSelfOpenReview(null)} disabled={selfOpenBusy}>Cancel</button><button type="button" className="btn btn--primary" onClick={submitSelfOpen} disabled={selfOpenBusy}>{selfOpenBusy ? "Opening wallet…" : "Open wallet for free"}</button></div>
             </div> : null}
-            {ownsWallet ? <button type="button" className="wallet-native__change" onClick={lockWallet}>Lock this device wallet</button> : <button type="button" className="wallet-native__change" onClick={() => { try { window.localStorage.removeItem(ADDRESS_KEY); } catch { /* ignore */ } setAddress(""); setWallet(null); setQr(""); setSection("overview"); }}>Change or clear viewed address</button>}
+            {ownsWallet ? <button type="button" className="wallet-native__change" onClick={lockWallet}>Lock this device wallet</button> : <button type="button" className="wallet-native__change" onClick={() => { try { window.localStorage.removeItem(addressKey); } catch { /* ignore */ } setAddress(""); setWallet(null); setQr(""); setSection("overview"); }}>Change or clear viewed address</button>}
           </>
         )}
       </div>
@@ -687,15 +1009,15 @@ export default function WalletPanel({ launch = null }) {
   );
 }
 
-function ActivityRow({ item }) {
+function ActivityRow({ item, onClick }) {
   const isIncoming = item.direction === "in";
   const label = isIncoming ? "Received" : item.direction === "out" ? "Sent" : "Self transfer";
   return (
-    <article className="wallet-native__activity-row">
+    <button type="button" className="wallet-native__activity-row" onClick={onClick} aria-label={`${label} ${exactAmount(item.amount)} NSAT. View transaction status`}>
       <div className={`wallet-native__activity-icon ${isIncoming ? "is-in" : ""}`}>{isIncoming ? <ArrowDownLeft size={18} /> : <ArrowUpRight size={18} />}</div>
       <div className="wallet-native__activity-main"><strong>{label}</strong><span>{formatDate(item.close_time)}</span><small>{item.counterparty ? shortAddress(item.counterparty) : item.kind}</small></div>
       <div className="wallet-native__activity-amount"><strong className={isIncoming ? "is-in" : ""}>{isIncoming ? "+" : "−"}{exactAmount(item.amount)}</strong><span>NSAT</span></div>
       {item.success ? <Check size={14} className="wallet-native__success" aria-label="Confirmed" /> : null}
-    </article>
+    </button>
   );
 }

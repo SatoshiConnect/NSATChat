@@ -19,6 +19,9 @@ const VERSION = "__MHTALK_SW_VERSION__";
 const PRECACHE = [/* __MHTALK_SW_PRECACHE__ */];
 const CACHE_PREFIX = "mhtalk-shell-";
 const CACHE = CACHE_PREFIX + VERSION;
+// One-time activation for the Rust-rendered app entry point. New ordinary
+// frontend builds reset this to false.
+const ACTIVATE_RUST_ENTRY_NOW = false;
 const SHELL_URL = "/index.html";
 const OFFLINE_URL = "/offline.html";
 const BYPASS = /^\/(api|ws|media|admin|static)(\/|$)|^\/release-notes\.json$/;
@@ -37,9 +40,11 @@ function isCacheableImagePath(pathname) {
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((cache) =>
-      cache.addAll(PRECACHE.map((url) => new Request(url, { cache: "reload" }))),
-    ),
+    (async () => {
+      const cache = await caches.open(CACHE);
+      await cache.addAll(PRECACHE.map((url) => new Request(url, { cache: "reload" })));
+      if (ACTIVATE_RUST_ENTRY_NOW) await self.skipWaiting();
+    })(),
   );
 });
 
@@ -161,18 +166,16 @@ async function handleShare(request) {
 
 async function handleNavigation(request) {
   const cache = await caches.open(CACHE);
-  // Serve the cached app shell even offline; React can then restore the local
-  // account snapshot and present its read-only view. Use the standalone offline
-  // page only if the shell itself is unavailable.
   const shell = await cache.match(SHELL_URL);
-  if (shell) return shell;
   if (self.navigator && self.navigator.onLine === false) {
     return (await cache.match(OFFLINE_URL)) || Response.error();
   }
   try {
+    // Resolve online navigations from the server so a Rust route can replace
+    // the cached legacy shell during the staged migration.
     return await fetch(request);
   } catch {
-    return (await cache.match(OFFLINE_URL)) || Response.error();
+    return shell || (await cache.match(OFFLINE_URL)) || Response.error();
   }
 }
 

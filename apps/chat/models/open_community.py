@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.db.models import Q
 from django.db import models
 from django.utils import timezone
 
@@ -37,6 +38,7 @@ class OpenCommunity(models.Model):
     searchable = models.BooleanField(default=True, db_index=True)
     preview_enabled = models.BooleanField(default=True)
     guidelines = models.TextField(blank=True, max_length=3000)
+    join_question = models.CharField(max_length=255, blank=True)
     tags = models.JSONField(default=list, blank=True)
     join_code_hash = models.CharField(max_length=128, blank=True)
     published_at = models.DateTimeField(null=True, blank=True)
@@ -75,6 +77,19 @@ class CommunityJoinRequest(models.Model):
         indexes = [models.Index(fields=("community", "state", "created_at"), name="opencomm_request_queue_idx")]
 
 
+class OpenCommunityBan(models.Model):
+    community = models.ForeignKey(OpenCommunity, on_delete=models.CASCADE, related_name="bans")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="open_community_bans")
+    banned_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="issued_open_community_bans")
+    reason = models.CharField(max_length=500, blank=True)
+    display_name = models.CharField(max_length=50, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=("community", "user"), name="opencomm_ban_unique")]
+        indexes = [models.Index(fields=("community", "created_at"), name="opencomm_ban_list_idx")]
+
+
 class OpenCommunityReport(models.Model):
     class Reason(models.TextChoices):
         SPAM = "SPAM", "Spam"
@@ -90,6 +105,8 @@ class OpenCommunityReport(models.Model):
 
     community = models.ForeignKey(OpenCommunity, on_delete=models.CASCADE, related_name="reports")
     reporter = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="open_community_reports")
+    target_user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, null=True, blank=True, related_name="open_community_reports_received")
+    target_message = models.ForeignKey("chat.Message", on_delete=models.CASCADE, null=True, blank=True, related_name="open_community_reports")
     reason = models.CharField(max_length=10, choices=Reason.choices)
     details = models.CharField(max_length=1000, blank=True)
     state = models.CharField(max_length=10, choices=State.choices, default=State.OPEN, db_index=True)
@@ -99,4 +116,9 @@ class OpenCommunityReport(models.Model):
 
     class Meta:
         ordering = ("-created_at",)
-        constraints = [models.UniqueConstraint(fields=("community", "reporter"), name="opencomm_report_unique")]
+        constraints = [
+            models.CheckConstraint(condition=~(Q(target_user__isnull=False) & Q(target_message__isnull=False)), name="opencomm_report_single_target"),
+            models.UniqueConstraint(fields=("community", "reporter"), condition=Q(target_user__isnull=True, target_message__isnull=True), name="opencomm_report_room_unique"),
+            models.UniqueConstraint(fields=("community", "reporter", "target_user"), condition=Q(target_user__isnull=False), name="opencomm_report_user_unique"),
+            models.UniqueConstraint(fields=("community", "reporter", "target_message"), condition=Q(target_message__isnull=False), name="opencomm_report_msg_unique"),
+        ]

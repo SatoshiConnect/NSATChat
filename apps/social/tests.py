@@ -192,6 +192,85 @@ class SocialPostAPITests(TestCase):
             400,
         )
 
+    @override_settings(
+        MARKETPLACE_LIVE_PAYMENTS=True,
+        MARKETPLACE_ALLOW_SIMULATED_PURCHASES=False,
+        MARKETPLACE_PLATFORM_FEE_BPS=0,
+        MARKETPLACE_TREASURY_ADDRESS="",
+    )
+    def test_paid_post_reward_creates_an_unpaid_order_for_the_post_author(self):
+        import uuid
+
+        from apps.marketplace.models import DigitalItem, MarketplaceOrder
+        from apps.wallet_integration.models import WalletLink
+        from apps.wallet_integration.tests.test_read import VALID_DESTINATION, VALID_SOURCE
+
+        post = Post.objects.create(author=self.author, text="Public creator post", visibility=Post.EVERYONE)
+        pack = DigitalItem.objects.create(
+            creator=self.stranger,
+            kind=DigitalItem.Kind.STICKER_PACK,
+            title="Reward pack",
+            proposed_price_nsat=100,
+            state=DigitalItem.State.APPROVED,
+        )
+        WalletLink.objects.create(user=self.contact, address=VALID_SOURCE)
+        WalletLink.objects.create(user=self.stranger, address=VALID_DESTINATION)
+
+        response = self.contact_client.post(
+            f"/api/social/posts/{post.pk}/rewards/",
+            {"item_id": pack.pk, "idempotency_key": str(uuid.uuid4())},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        order = MarketplaceOrder.objects.get(pk=response.data["id"])
+        self.assertEqual(order.state, MarketplaceOrder.State.AWAITING_PAYMENT)
+        self.assertEqual(order.gift_recipient_id, self.author.pk)
+        self.assertEqual(order.gift_post_id, post.pk)
+        self.assertEqual(order.unit_amount_nsat, 100)
+        self.assertFalse(order.payments.filter(tx_hash__gt="").exists())
+
+    @override_settings(
+        MARKETPLACE_LIVE_PAYMENTS=True,
+        MARKETPLACE_ALLOW_SIMULATED_PURCHASES=False,
+        MARKETPLACE_PLATFORM_FEE_BPS=0,
+        MARKETPLACE_TREASURY_ADDRESS="",
+    )
+    def test_paid_post_reward_rejects_self_reward_and_invisible_posts(self):
+        import uuid
+
+        from apps.marketplace.models import DigitalItem, MarketplaceOrder
+        from apps.wallet_integration.models import WalletLink
+        from apps.wallet_integration.tests.test_read import VALID_DESTINATION, VALID_SOURCE
+
+        pack = DigitalItem.objects.create(
+            creator=self.stranger,
+            kind=DigitalItem.Kind.STICKER_PACK,
+            title="Reward pack",
+            proposed_price_nsat=100,
+            state=DigitalItem.State.APPROVED,
+        )
+        WalletLink.objects.create(user=self.author, address=VALID_SOURCE)
+        WalletLink.objects.create(user=self.stranger, address=VALID_DESTINATION)
+        own_post = Post.objects.create(author=self.author, text="Own post")
+        private_post = Post.objects.create(author=self.stranger, text="Private post")
+
+        own = self.author_client.post(
+            f"/api/social/posts/{own_post.pk}/rewards/",
+            {"item_id": pack.pk, "idempotency_key": str(uuid.uuid4())},
+            format="json",
+        )
+        invisible = self.author_client.post(
+            f"/api/social/posts/{private_post.pk}/rewards/",
+            {"item_id": pack.pk, "idempotency_key": str(uuid.uuid4())},
+            format="json",
+        )
+
+        self.assertEqual(own.status_code, 400)
+        self.assertEqual(own.data["code"], "cannot_gift_to_self")
+        self.assertEqual(invisible.status_code, 404)
+        self.assertEqual(MarketplaceOrder.objects.count(), 0)
+
     def test_comment_owner_can_edit_and_soft_delete_own_comment(self):
         post = Post.objects.create(author=self.author, text="Comment me", visibility=Post.EVERYONE)
         comment = PostComment.objects.create(post=post, author=self.contact, text="Original")
@@ -254,6 +333,11 @@ class SocialPostAPITests(TestCase):
                 self.assertEqual(attachment["kind"], "IMAGE")
                 media_path = attachment["url"].split("testserver", 1)[-1]
                 self.assertEqual(self.author_client.get(media_path).status_code, 200)
+                # Reloading an authorized post issues a viewer-bound media URL
+                # again, which is how the client retries expired media links.
+                refreshed_post = self.author_client.get(f"/api/social/posts/{response.data['id']}/")
+                refreshed_media_path = refreshed_post.data["attachments"][0]["url"].split("testserver", 1)[-1]
+                self.assertEqual(self.author_client.get(refreshed_media_path).status_code, 200)
                 partial = self.author_client.get(media_path, HTTP_RANGE="bytes=0-3")
                 self.assertEqual(partial.status_code, 206)
                 from apps.social.models import PostAttachment

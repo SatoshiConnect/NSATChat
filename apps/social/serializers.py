@@ -228,10 +228,16 @@ class CreateCommentSerializer(serializers.Serializer):
         return value.strip()
 
     def validate(self, attrs):
+        if attrs.get("is_reward"):
+            if attrs.get("parent_id"):
+                raise serializers.ValidationError("Sticker rewards can only be sent to the post, not a reply.")
+            if attrs.get("text"):
+                raise serializers.ValidationError("A sticker reward cannot include comment text.")
+            if not attrs.get("sticker_asset_id"):
+                raise serializers.ValidationError("Choose a sticker to reward this post.")
+            return attrs
         if not attrs.get("text") and not attrs.get("sticker_asset_id") and not self.context.get("allow_existing_sticker"):
             raise serializers.ValidationError("Add text or choose a sticker.")
-        if attrs.get("is_reward") and (not attrs.get("sticker_asset_id") or attrs.get("text")):
-            raise serializers.ValidationError("A post reward must be a sticker without comment text.")
         return attrs
 
 

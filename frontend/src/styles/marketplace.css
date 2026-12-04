@@ -98,6 +98,36 @@
   .marketplace__tabs button { min-width: 0; min-height: 40px; padding: 0 10px; border: 1px solid var(--divider); border-radius: 10px; background: var(--panel-raised); font-size: 12.5px; }
   .marketplace__tabs button svg { flex: none; }
   .marketplace__tabs button.is-active { border-color: color-mix(in srgb, var(--accent) 45%, var(--divider)); background: color-mix(in srgb, var(--accent) 12%, var(--panel-raised)); box-shadow: none; }
+  .marketplace__scroll { padding-top: 8px; }
+  .marketplace__hero { padding: 10px 13px; border-radius: 14px; }
+  .marketplace__eyebrow,
+  .marketplace__notice { display: none; }
+  .marketplace__hero h1 { margin: 0 0 3px; font-size: 19px; line-height: 1.2; }
+  .marketplace__hero p { font-size: 12px; line-height: 1.35; }
+  .marketplace__wallet-status { align-items: center; gap: 8px; margin-top: 8px; padding: 7px 9px; }
+  .marketplace__wallet-status > div { gap: 1px; }
+  .marketplace__wallet-status strong { font-size: 12px; }
+  .marketplace__wallet-status span { overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+  .marketplace__wallet-status button { min-height: 32px; padding: 0 9px; font-size: 11px; }
+  .marketplace__tabs { gap: 6px; margin: 10px 0 9px; }
+  .marketplace__tabs button { min-height: 35px; padding: 0 8px; font-size: 11.5px; }
+  .marketplace__tabs button svg { width: 15px; height: 15px; }
+  .marketplace__search { min-height: 40px; }
+  .marketplace__categories { gap: 4px; margin: 7px 0 10px; padding-bottom: 2px; }
+  .marketplace__categories button { min-height: 30px; padding: 0 10px; font-size: 11px; }
+  .marketplace__grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .market-item { display: grid; grid-template-columns: 88px minmax(0, 1fr); border-radius: 13px; }
+  .market-item__preview { width: 88px; height: 100%; min-height: 116px; align-self: stretch; }
+  .market-item__preview svg { width: 34px; height: 34px; }
+  .market-item__body { min-width: 0; gap: 4px; padding: 9px; }
+  .market-item__kind { font-size: 9px; }
+  .market-item h2 { font-size: 14px; line-height: 1.2; }
+  .market-item p { display: -webkit-box; min-height: 0; overflow: hidden; font-size: 11px; line-height: 1.35; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .market-item small { overflow: hidden; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+  .market-item__foot { gap: 6px; margin-top: 2px; }
+  .market-item__foot strong { font-size: 11px; }
+  .market-item__foot button { min-height: 31px; padding: 0 8px; font-size: 10px; }
+  .market-item__report summary { font-size: 10px; }
 }
 
 .marketplace__sales-totals { display: grid; gap: 4px; margin-bottom: 10px; padding: 12px 14px; border: 1px solid var(--divider); border-radius: 12px; background: var(--panel-raised); }

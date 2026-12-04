@@ -16,6 +16,7 @@ import { forgetBackgroundPushOnLogout, syncBackgroundPush } from "./services/pus
 import { clearOfflineData, lastOfflineUserId, readLastOfflineSnapshot, rememberOfflineUser } from "./services/offlineCache";
 import { bootstrap } from "./store/actions";
 import { dispatch, getState, useStore } from "./store/store";
+import { walletKeystoreStorageKey } from "./features/wallet/storageKeys";
 
 const AFTER_LOGIN_KEY = "mhtalk:after-login";
 const JOIN_PATTERN = /^\/join\/([A-Za-z0-9_-]{1,64})$/;
@@ -188,8 +189,18 @@ export default function App() {
   }, [checking, me, path]);
 
   const handleAuthenticated = useCallback(
-    async ({ access, refresh, user }) => {
+    async ({ access, refresh, user, is_new_user: isNewUser, auth_provider: authProvider }) => {
       tokens.set({ access, refresh });
+      if (isNewUser && authProvider === "google") {
+        try { window.sessionStorage.setItem("satoshicore:wallet-first-login", "1"); } catch { /* onboarding can be opened from Wallet */ }
+      } else if (authProvider === "google") {
+        try {
+          const localKeystore = JSON.parse(window.localStorage.getItem(walletKeystoreStorageKey(user?.id)) || "null");
+          if (localKeystore?.version !== 1 || !/^G[A-Z2-7]{55}$/.test(localKeystore.address || "")) {
+            window.sessionStorage.setItem("satoshicore:wallet-google-recovery", "1");
+          }
+        } catch { /* recovery remains available from Wallet */ }
+      }
       await startSession(user);
       // The route guard may already have moved on (e.g. back to /join/<code>).
       if (["/login", "/signup"].includes(window.location.pathname)) navigate(takeAfterLogin(), { replace: true });

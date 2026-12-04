@@ -110,6 +110,7 @@ async function getPeoplePage(accessToken, { pageToken = "", syncToken = "" } = {
     const error = googleError("GOOGLE_CONTACTS_HTTP", message);
     error.status = response.status;
     error.expiredSyncToken = expiredSyncToken;
+    if (response.status === 401 || response.status === 403) clearGoogleContactsToken();
     throw error;
   }
   return response.json();

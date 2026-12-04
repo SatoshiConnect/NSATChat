@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bookmark, Check, Flag, Gift, Image as ImageIcon, MessageCircle, Pencil, Radio, Send, Share2, Smile, Trash2, UserPlus, X } from "lucide-react";
+import { Bookmark, Check, Download, Flag, Gift, Image as ImageIcon, MessageCircle, Pencil, Radio, RefreshCw, Send, Share2, Smile, Trash2, UserPlus, X } from "lucide-react";
 import { marketplaceApi, socialApi } from "../../api/endpoints";
 import { mediaUrl, errorMessage } from "../../api/client";
 import { loadStatus } from "../../store/actions";
@@ -12,6 +12,9 @@ import { contactsByUser, roomTitle } from "../../utils/messages";
 import { optimizeStatusImage } from "../../utils/statusImageOptimization";
 import LazyVideo from "../media/LazyVideo";
 import AdPlacement from "../common/AdPlacement";
+import { useApp } from "../layout/AppContext";
+import PublisherSystemPost from "./PublisherSystemPost";
+import usePublisherPosts from "./usePublisherPosts";
 import "../../styles/social-comment-stickers.css";
 
 const LiveRoom = lazy(() => import("./LiveRoom"));
@@ -22,6 +25,61 @@ const SOCIAL_IMAGE_TOTAL_LIMIT = 32 * 1024 * 1024;
 const SOCIAL_IMAGE_EXTENSIONS = new Set(["jpg", "jpeg", "png", "webp", "gif"]);
 const SOCIAL_VIDEO_EXTENSIONS = new Set(["mp4", "m4v", "mov", "webm"]);
 const ownedStickerLibraryCache = new Map();
+
+function SocialPostVideo({ postId, attachment }) {
+  const [src, setSrc] = useState(attachment.url);
+  const [failed, setFailed] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
+  const retry = async () => {
+    if (retrying) return;
+    setRetrying(true);
+    try {
+      // Social media URLs are short-lived and viewer-bound. Fetching the post
+      // again both gets a fresh URL and rechecks the viewer's access.
+      const post = await socialApi.post(postId);
+      const refreshed = post.attachments?.find((item) => item.id === attachment.id && item.kind === "VIDEO");
+      if (!refreshed?.url) throw new Error("Video is no longer available.");
+      setSrc(refreshed.url);
+      setFailed(false);
+      setAttempt((value) => value + 1);
+    } catch {
+      setFailed(true);
+    } finally {
+      setRetrying(false);
+    }
+  };
+
+  return <div className="social-post__video-wrap">
+    <LazyVideo key={`${attachment.id}-${attempt}`} className="social-post__image social-post__image--video" src={mediaUrl(src)} controls playsInline onError={() => setFailed(true)} />
+    {failed ? <div className="social-post__video-error" role="alert">
+      <span>Unable to play this video.</span>
+      <button type="button" onClick={retry} disabled={retrying}>{retrying ? <Spinner size={15} /> : <RefreshCw size={15} />} Retry</button>
+      {src ? <a href={mediaUrl(src)} download aria-label="Download original video"><Download size={15} /> Download original</a> : null}
+    </div> : null}
+  </div>;
+}
+
+function interleavePublisherPosts(posts, publisherItems) {
+  if (!publisherItems.length) return posts.map((post) => ({ kind: "member", post }));
+  if (!posts.length) return publisherItems.slice(0, 3).map((item) => ({ kind: "publisher", item }));
+
+  const entries = [];
+  let publisherIndex = 0;
+  const interval = posts.length < 3 ? 1 : 3;
+  posts.forEach((post, index) => {
+    entries.push({ kind: "member", post });
+    if ((index + 1) % interval === 0 && publisherIndex < 3 && publisherIndex < publisherItems.length) {
+      entries.push({ kind: "publisher", item: publisherItems[publisherIndex] });
+      publisherIndex += 1;
+    }
+  });
+  if (posts.length === 1 && publisherIndex === 1 && publisherItems.length > 1) {
+    entries.push({ kind: "publisher", item: publisherItems[1] });
+  }
+  return entries;
+}
 
 function ownedStickersFor(userId) {
   const key = String(userId || "");
@@ -163,6 +221,7 @@ function PostCommentItem({ comment, postId, me, onChange, depth = 0 }) {
 }
 
 function PostCard({ post, me, onChange, onHashtag }) {
+  const app = useApp();
   const [busy, setBusy] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState("SPAM");
@@ -172,8 +231,19 @@ function PostCard({ post, me, onChange, onHashtag }) {
   const [saving, setSaving] = useState(false);
   const [followState, setFollowState] = useState({ following: Boolean(post.author_following), pending: Boolean(post.author_follow_request_pending) });
   const [followBusy, setFollowBusy] = useState(false);
+  const [rewardOpen, setRewardOpen] = useState(false);
+  const [rewardItems, setRewardItems] = useState([]);
+  const [rewardLoading, setRewardLoading] = useState(false);
+  const [rewardBusy, setRewardBusy] = useState(null);
+  const [rewardError, setRewardError] = useState("");
   const author = post.author?.profile?.display_name || post.author?.public_id || "SatoshiCore member";
   const comments = (post.comments || []).filter((item) => item.text || item.sticker);
+  useEffect(() => {
+    if (!rewardOpen) return undefined;
+    const dismiss = (event) => { if (event.key === "Escape") setRewardOpen(false); };
+    window.addEventListener("keydown", dismiss);
+    return () => window.removeEventListener("keydown", dismiss);
+  }, [rewardOpen]);
   const toggleFollow = async () => {
     if (followBusy) return;
     setFollowBusy(true);
@@ -219,6 +289,37 @@ function PostCard({ post, me, onChange, onHashtag }) {
     catch (error) { toast.error(errorMessage(error, "Couldn't save this post.")); }
     finally { setSaving(false); }
   };
+  const openRewardPicker = async () => {
+    setRewardOpen(true);
+    setRewardError("");
+    if (rewardItems.length || rewardLoading) return;
+    setRewardLoading(true);
+    try {
+      const page = await marketplaceApi.catalogPage({ kind: "sticker_pack", page_size: 50 });
+      setRewardItems(page.items.filter((item) => ["nsat", "owned"].includes(item.purchase_mode) && Number(item.proposed_price_nsat) > 0));
+    } catch (error) {
+      setRewardError(errorMessage(error, "Couldn't load sticker packs."));
+    } finally {
+      setRewardLoading(false);
+    }
+  };
+  const rewardPost = async (item) => {
+    if (rewardBusy) return;
+    setRewardBusy(item.id);
+    setRewardError("");
+    try {
+      const order = await socialApi.createPostRewardOrder(post.id, item.id, crypto.randomUUID());
+      app.openWallet({ orderId: order.id, checkoutReturnSection: "status" });
+      setRewardOpen(false);
+    } catch (error) {
+      const code = error?.response?.data?.code;
+      if (code === "wallet_not_linked") setRewardError("Connect your NSAT wallet to send a paid reward.");
+      else if (code === "recipient_already_owns") setRewardError("The post author already owns this sticker pack.");
+      else setRewardError(errorMessage(error, "Couldn't start this reward."));
+    } finally {
+      setRewardBusy(null);
+    }
+  };
   return (
     <article className="social-post">
       <header className="social-post__author">
@@ -228,14 +329,23 @@ function PostCard({ post, me, onChange, onHashtag }) {
       </header>
       {post.text ? <p className="social-post__text">{post.text}</p> : null}
       {post.hashtags?.length ? <div className="social-post__hashtags">{post.hashtags.map((tag) => <button type="button" key={tag} onClick={() => onHashtag(tag)}>#{tag}</button>)}</div> : null}
-      {post.attachments?.length ? <div className={`social-post__media social-post__media--${Math.min(post.attachments.length, 4)}`}>{post.attachments.map((attachment) => attachment.kind === "VIDEO" ? <LazyVideo key={attachment.id} className="social-post__image social-post__image--video" src={mediaUrl(attachment.url)} controls playsInline /> : <img key={attachment.id} className="social-post__image" src={mediaUrl(attachment.url)} alt="Post attachment" loading="lazy" decoding="async" />)}</div> : post.image ? <img className="social-post__image" src={mediaUrl(post.image)} alt="Post attachment" loading="lazy" decoding="async" /> : null}
+      {post.attachments?.length ? <div className={`social-post__media social-post__media--${Math.min(post.attachments.length, 4)}`}>{post.attachments.map((attachment) => attachment.kind === "VIDEO" ? <SocialPostVideo key={`${attachment.id}-${attachment.url}`} postId={post.id} attachment={attachment} /> : <img key={attachment.id} className="social-post__image" src={mediaUrl(attachment.url)} alt="Post attachment" loading="lazy" decoding="async" />)}</div> : post.image ? <img className="social-post__image" src={mediaUrl(post.image)} alt="Post attachment" loading="lazy" decoding="async" /> : null}
       <div className="social-post__counts"><span>{post.likes_count || 0} reactions</span><span>{post.comments_count || comments.length} comments</span></div>
       <div className="social-post__actions">
         <div className="social-post__reaction-picker" aria-label="React to post">{POST_REACTIONS.map((reaction) => <button key={reaction.key} type="button" className={post.my_reaction === reaction.key ? "is-liked" : ""} aria-label={reaction.label} aria-pressed={post.my_reaction === reaction.key} title={reaction.label} onClick={async () => { try { await socialApi.toggleLike(post.id, reaction.key); await onChange(); } catch (error) { toast.error(errorMessage(error, "Couldn't update reaction.")); } }}>{reaction.emoji}{post.reactions?.[reaction.key] ? <small>{post.reactions[reaction.key]}</small> : null}</button>)}</div>
         <button type="button" className={saved ? "is-liked" : ""} onClick={toggleSave} disabled={saving}><Bookmark size={17} /> {saved ? "Saved" : "Save"}</button>
         <button type="button" onClick={() => onChange({ sharePostId: post.id })}><Share2 size={17} /> Share</button>
+        {Number(post.author?.id) !== Number(me?.id) ? <button type="button" onClick={openRewardPicker}><Gift size={17} /> Reward with NSAT</button> : null}
         <span><MessageCircle size={17} /> Comment</span>
       </div>
+      {rewardOpen ? <div className="social-reward-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setRewardOpen(false); }}>
+        <section className="social-reward-dialog" role="dialog" aria-modal="true" aria-label={`Reward ${author}'s post`}>
+          <header><div><strong>Reward this post</strong><span>Choose a Marketplace sticker pack · paid in NSAT</span></div><button type="button" aria-label="Close rewards" onClick={() => setRewardOpen(false)}><X size={18} /></button></header>
+          {rewardLoading ? <div className="social-reward-empty"><Spinner size={18} /></div> : rewardItems.length ? <div className="social-reward-list">{rewardItems.map((item) => <button type="button" key={item.id} className="social-reward-item" onClick={() => rewardPost(item)} disabled={Boolean(rewardBusy)}><img src={mediaUrl(item.preview)} alt="" loading="lazy" /><span><strong>{item.title}</strong><small>{Number(item.proposed_price_nsat).toLocaleString()} NSAT</small></span><span className="social-reward-send">{rewardBusy === item.id ? <Spinner size={16} /> : "Review"}</span></button>)}</div> : <div className="social-reward-empty">No NSAT sticker packs are available right now.</div>}
+          {rewardError ? <p className="social-reward-error" role="alert">{rewardError}{rewardError.startsWith("Connect") ? <> <button type="button" onClick={() => app.openWallet()}>Connect wallet</button></> : null}</p> : null}
+          <p className="social-reward-footnote">Review the price and network fee in Wallet before signing. The pack is added to the post author’s library after payment is confirmed.</p>
+        </section>
+      </div> : null}
       {reportOpen ? <form className="social-post__report-form" onSubmit={submitReport}>
         <label>Reason<select value={reportReason} onChange={(event) => setReportReason(event.target.value)}><option value="SPAM">Spam or misleading</option><option value="HARASSMENT">Harassment</option><option value="HATE">Hate or abusive content</option><option value="SEXUAL">Sexual content</option><option value="VIOLENCE">Violence or dangerous content</option><option value="SCAM">Scam or fraud</option><option value="OTHER">Other</option></select></label>
         <textarea value={reportDetails} onChange={(event) => setReportDetails(event.target.value)} maxLength={1000} rows={2} placeholder="Add details (optional)" />
@@ -266,6 +376,8 @@ export default function StatusMain({ storiesSlot = null }) {
   const [error, setError] = useState("");
   const [scope, setScope] = useState("all");
   const [hashtagFilter, setHashtagFilter] = useState("");
+  const showPublisherPosts = scope === "all" && !hashtagFilter;
+  const { items: publisherItems, loading: publisherLoading } = usePublisherPosts(showPublisherPosts);
   const [followRequests, setFollowRequests] = useState([]);
   const [requestsBusy, setRequestsBusy] = useState(false);
   const [sharingPostId, setSharingPostId] = useState(null);
@@ -422,7 +534,7 @@ export default function StatusMain({ storiesSlot = null }) {
       {storiesSlot ? feedTabs : null}
       {storiesSlot ? liveSection : null}
       <AdPlacement placement="social-feed-inline" />
-      {loading ? <div className="list-loading"><Spinner /></div> : error ? <div className="social-feed__error">{error} <button type="button" onClick={load}>Retry</button></div> : posts.length ? <><div className="social-feed__list" ref={feedListRef}>{posts.map((post) => <PostCard key={post.id} post={post} me={me} onChange={load} onHashtag={(tag) => { setScope("all"); setHashtagFilter(tag); setLoading(true); }} />)}</div>{hasMore ? <button className="social-feed__more" type="button" disabled={loadingMore} onClick={loadMore}>{loadingMore ? <Spinner size={16} /> : "Load more posts"}</button> : null}</> : <EmptyState text={hashtagFilter ? `No posts found for #${hashtagFilter}.` : scope === "saved" ? "You have no saved posts yet." : scope === "following" ? "No posts from followed accounts yet." : "No posts yet. Share the first update with your contacts."} />}
+      {loading ? <div className="list-loading"><Spinner /></div> : error ? <div className="social-feed__error">{error} <button type="button" onClick={load}>Retry</button></div> : posts.length || (showPublisherPosts && publisherItems.length) ? <><div className="social-feed__list" ref={feedListRef}>{interleavePublisherPosts(posts, showPublisherPosts ? publisherItems : []).map((entry, index) => entry.kind === "publisher" ? <PublisherSystemPost key={`publisher-${entry.item.id || entry.item.url}`} item={entry.item} /> : <PostCard key={entry.post.id || index} post={entry.post} me={me} onChange={load} onHashtag={(tag) => { setScope("all"); setHashtagFilter(tag); setLoading(true); }} />)}</div>{hasMore ? <button className="social-feed__more" type="button" disabled={loadingMore} onClick={loadMore}>{loadingMore ? <Spinner size={16} /> : "Load more posts"}</button> : null}</> : showPublisherPosts && publisherLoading ? <div className="list-loading"><Spinner /></div> : <EmptyState text={hashtagFilter ? `No posts found for #${hashtagFilter}.` : scope === "saved" ? "You have no saved posts yet." : scope === "following" ? "No posts from followed accounts yet." : "No posts yet. Share the first update with your contacts."} />}
       {sharingPostId ? <div className="social-share-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !shareBusy) setSharingPostId(null); }}><section className="social-share-dialog" role="dialog" aria-modal="true" aria-labelledby="social-share-title"><header><h3 id="social-share-title">Share to chat</h3><button type="button" aria-label="Close share dialog" disabled={shareBusy} onClick={() => setSharingPostId(null)}><X size={18} /></button></header><div>{Object.values(rooms).filter((room) => !room.isArchived).map((room) => <button key={room.id} type="button" className="social-share-dialog__room" disabled={shareBusy} onClick={() => shareToRoom(room.id)}><Avatar src={room.isGroup ? room.groupPhoto : room.otherUser?.profile?.profile_picture} name={roomTitle(room, contactMap, me)} group={room.isGroup} size={38} /><span>{roomTitle(room, contactMap, me)}</span>{shareBusy ? <Spinner size={15} /> : <Send size={15} />}</button>)}</div>{!Object.values(rooms).some((room) => !room.isArchived) ? <EmptyState text="No chats available." /> : null}<p>The post is shared only if everyone in the chat can view it.</p></section></div> : null}
       {liveRoom ? <Suspense fallback={<div className="social-live-room__connecting"><Spinner size={16} /> Preparing live…</div>}><LiveRoom key={liveRoom.stream?.id || "new-live"} mode={liveRoom.mode} stream={liveRoom.stream || null} onClose={closeLiveRoom} /></Suspense> : null}
     </section>

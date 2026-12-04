@@ -66,7 +66,9 @@ from .openchat_views import (
     OpenCommunityDetailAPIView,
     OpenCommunityJoinAPIView,
     OpenCommunityJoinRequestsAPIView,
+    OpenCommunityMembersAPIView,
     OpenCommunityReportAPIView,
+    OpenCommunityUpdateAPIView,
 )
 
 app_name = "chat"
@@ -76,7 +78,9 @@ urlpatterns = [
     path("openchat/communities/create/", OpenCommunityCreateAPIView.as_view(), name="openchat-community-create"),
     path("openchat/communities/<int:pk>/", OpenCommunityDetailAPIView.as_view(), name="openchat-community-detail"),
     path("openchat/communities/<int:pk>/join/", OpenCommunityJoinAPIView.as_view(), name="openchat-community-join"),
+    path("openchat/communities/<int:pk>/settings/", OpenCommunityUpdateAPIView.as_view(), name="openchat-community-update"),
     path("openchat/communities/<int:pk>/requests/", OpenCommunityJoinRequestsAPIView.as_view(), name="openchat-community-requests"),
+    path("openchat/communities/<int:pk>/members/", OpenCommunityMembersAPIView.as_view(), name="openchat-community-members"),
     path("openchat/communities/<int:pk>/report/", OpenCommunityReportAPIView.as_view(), name="openchat-community-report"),
     # ==========================
     # Polls, disappearing messages, view once, link previews
