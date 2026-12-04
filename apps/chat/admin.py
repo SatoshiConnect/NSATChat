@@ -8,6 +8,7 @@ from .models import (
     Message,
     Participant,
     OpenCommunity,
+    OpenCommunityBan,
     OpenCommunityReport,
 )
 from django.db.models import Sum
@@ -491,7 +492,7 @@ class OpenCommunityAdmin(admin.ModelAdmin):
 
 @admin.register(OpenCommunityReport)
 class OpenCommunityReportAdmin(admin.ModelAdmin):
-    list_display = ("id", "community", "reporter", "reason", "state", "created_at", "reviewed_by")
+    list_display = ("id", "community", "reporter", "target_user", "target_message", "reason", "state", "created_at", "reviewed_by")
     list_filter = ("state", "reason", "created_at")
     search_fields = ("community__room__name", "reporter__phone_number", "details")
     readonly_fields = ("community", "reporter", "reason", "details", "created_at", "reviewed_by", "reviewed_at")
@@ -500,3 +501,11 @@ class OpenCommunityReportAdmin(admin.ModelAdmin):
             obj.reviewed_by = request.user
             obj.reviewed_at = timezone.now()
         super().save_model(request, obj, form, change)
+
+
+@admin.register(OpenCommunityBan)
+class OpenCommunityBanAdmin(admin.ModelAdmin):
+    list_display = ("community", "user", "banned_by", "reason", "created_at")
+    list_filter = ("created_at",)
+    search_fields = ("community__room__name", "user__public_id", "user__phone_number")
+    readonly_fields = ("community", "user", "banned_by", "reason", "created_at")

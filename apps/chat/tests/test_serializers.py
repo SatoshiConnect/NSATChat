@@ -476,6 +476,8 @@ class ChatRoomSerializerTest(TestCase):
                 "muted_until",
                 "disappearing_seconds",
                 "unread_mention",
+                "is_open_community",
+                "open_community_id",
             },
         )
 

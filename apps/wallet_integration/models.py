@@ -31,3 +31,24 @@ class WalletLinkChallenge(models.Model):
     class Meta:
         db_table = "wallet_link_challenges"
         indexes = [models.Index(fields=["user", "expires_at"], name="wallet_link_user_exp_idx")]
+
+
+class WalletBackup(models.Model):
+    """End-to-end encrypted wallet keystore. The server cannot decrypt it."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="nsat_wallet_backup",
+    )
+    address = models.CharField(max_length=56)
+    kdf = models.CharField(max_length=32)
+    iterations = models.PositiveIntegerField()
+    cipher = models.CharField(max_length=32)
+    salt = models.CharField(max_length=64)
+    iv = models.CharField(max_length=32)
+    ciphertext = models.TextField()
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "wallet_backups"

@@ -80,10 +80,15 @@ export const chatApi = {
   openCommunities: (params = {}) => api.get("chat/openchat/communities/", { params }).then((r) => r.data),
   createOpenCommunity: (fields) => api.post("chat/openchat/communities/create/", fields).then((r) => r.data),
   openCommunity: (id) => api.get(`chat/openchat/communities/${id}/`).then((r) => r.data),
+  updateOpenCommunity: (id, fields) => api.patch(`chat/openchat/communities/${id}/settings/`, fields).then((r) => r.data),
   joinOpenCommunity: (id, fields) => api.post(`chat/openchat/communities/${id}/join/`, fields).then((r) => r.data),
   openCommunityRequests: (id) => api.get(`chat/openchat/communities/${id}/requests/`).then((r) => asList(r.data)),
   decideOpenCommunityRequest: (id, requestId, decision) => api.post(`chat/openchat/communities/${id}/requests/`, { request_id: requestId, decision }).then((r) => r.data),
-  reportOpenCommunity: (id, reason, details = "") => api.post(`chat/openchat/communities/${id}/report/`, { reason, details }).then((r) => r.data),
+  openCommunityMembers: (id) => api.get(`chat/openchat/communities/${id}/members/`).then((r) => asList(r.data)),
+  manageOpenCommunityMember: (id, fields) => api.post(`chat/openchat/communities/${id}/members/`, fields).then((r) => r.data),
+  reportOpenCommunity: (id, reason, details = "", target = {}) => api.post(`chat/openchat/communities/${id}/report/`, { reason, details, ...target }).then((r) => r.data),
+  openCommunityReports: (id) => api.get(`chat/openchat/communities/${id}/report/`).then((r) => asList(r.data)),
+  decideOpenCommunityReport: (id, reportId, decision) => api.patch(`chat/openchat/communities/${id}/report/`, { report_id: reportId, decision }).then((r) => r.data),
   roomInfo: (roomId) => api.get(`chat/rooms/${roomId}/info/`).then((r) => r.data),
   openPrivate: (userId) => api.post("chat/rooms/private/", { user_id: userId }).then((r) => r.data),
   createGroup: ({ name, description, photo, participants }) =>
@@ -220,6 +225,7 @@ export const socialApi = {
   savePost: (id) => api.post(`social/posts/${id}/save/`).then((r) => r.data),
   unsavePost: (id) => api.delete(`social/posts/${id}/save/`),
   reportPost: (id, payload) => api.post(`social/posts/${id}/report/`, payload).then((r) => r.data),
+  createPostRewardOrder: (postId, itemId, idempotencyKey) => api.post(`social/posts/${postId}/rewards/`, { item_id: itemId, idempotency_key: idempotencyKey }).then((r) => r.data),
   comments: (id) => api.get(`social/posts/${id}/comments/`).then((r) => asList(r.data)),
   addComment: (id, payload, parent_id, sticker_asset_id, is_reward = false) => {
     const body = payload && typeof payload === "object"

@@ -12,4 +12,6 @@ export const walletApi = {
   linkConfirm: (token, address, signature) => api.post("wallet/link/confirm/", { token, address, signature }).then((r) => r.data),
   linkMe: () => api.get("wallet/link/me/").then((r) => r.data),
   unlink: () => api.delete("wallet/link/me/").then((r) => r.data),
+  backupMe: () => api.get("wallet/backup/").then((r) => r.data),
+  saveBackup: (record) => api.put("wallet/backup/", record).then((r) => r.data),
 };

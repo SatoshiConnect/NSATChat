@@ -13,7 +13,7 @@ from .poll import Poll, PollOption, PollVote
 from .mention import MessageMention
 from .view_once import ViewOnceOpen
 from .assistant_usage import AssistantControl, AssistantUsage
-from .open_community import OpenCommunity, CommunityJoinRequest, OpenCommunityReport
+from .open_community import OpenCommunity, CommunityJoinRequest, OpenCommunityBan, OpenCommunityReport
 
 __all__ = [
     "ChatRoom",
@@ -36,5 +36,6 @@ __all__ = [
     "AssistantUsage",
     "OpenCommunity",
     "CommunityJoinRequest",
+    "OpenCommunityBan",
     "OpenCommunityReport",
 ]

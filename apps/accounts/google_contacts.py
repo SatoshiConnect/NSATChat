@@ -9,6 +9,7 @@ import base64
 import hashlib
 import re
 import uuid
+from datetime import timedelta
 
 from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
@@ -110,7 +111,14 @@ class GoogleContactSyncAPIView(APIView):
             except (ValueError, TypeError, AttributeError):
                 return Response({"detail": "A valid full sync ID is required."}, status=status.HTTP_400_BAD_REQUEST)
             if state.current_full_sync_id not in (None, run_id):
-                return Response({"detail": "Another full sync is in progress. Start again."}, status=status.HTTP_409_CONFLICT)
+                # Abandoned browser sessions must not hold the account's sync
+                # lock forever. A live sync updates no state until completion,
+                # so updated_at remains the timestamp when its lock was set.
+                lock_expired = state.updated_at < timezone.now() - timedelta(hours=2)
+                if not lock_expired:
+                    return Response({"detail": "Another full sync is in progress. Start again."}, status=status.HTTP_409_CONFLICT)
+                state.current_full_sync_id = run_id
+                state.save(update_fields=["current_full_sync_id", "updated_at"])
             if state.current_full_sync_id is None:
                 state.current_full_sync_id = run_id
                 state.save(update_fields=["current_full_sync_id", "updated_at"])

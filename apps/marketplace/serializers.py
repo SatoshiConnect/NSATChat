@@ -158,7 +158,7 @@ class GiftEventSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = GiftEvent
-        fields = ("id", "item", "created_at", "simulation_only")
+        fields = ("id", "item", "social_post_id", "created_at", "simulation_only")
 
 
 class ItemReportSerializer(serializers.ModelSerializer):

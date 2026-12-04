@@ -250,6 +250,8 @@ export function normalizeRoom(raw, myId) {
     id: Number(raw.id),
     type: raw.room_type,
     isGroup,
+    isOpenCommunity: Boolean(raw.is_open_community),
+    openCommunityId: raw.open_community_id ? Number(raw.open_community_id) : null,
     groupName: raw.name || "",
     description: raw.description || "",
     groupPhoto: raw.photo || null,

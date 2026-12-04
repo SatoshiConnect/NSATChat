@@ -13,7 +13,7 @@ const CATEGORIES = [
 
 export default function OpenCommunityCreatePanel() {
   const app = useApp();
-  const [form, setForm] = useState({ name: "", description: "", category: "GENERAL", join_mode: "OPEN", join_code: "", display_name: "", guidelines: "", tags: "" });
+  const [form, setForm] = useState({ name: "", description: "", category: "GENERAL", join_mode: "OPEN", join_code: "", join_question: "", display_name: "", guidelines: "", tags: "", photo: null });
   const [busy, setBusy] = useState(false);
   const update = (field) => (event) => setForm((current) => ({ ...current, [field]: event.target.value }));
 
@@ -25,7 +25,18 @@ export default function OpenCommunityCreatePanel() {
     }
     setBusy(true);
     try {
-      await chatApi.createOpenCommunity({ ...form, tags: form.tags.split(",").map((tag) => tag.trim()).filter(Boolean) });
+      const fields = { ...form, tags: form.tags.split(",").map((tag) => tag.trim()).filter(Boolean) };
+      if (form.photo) {
+        const data = new FormData();
+        Object.entries(fields).forEach(([key, value]) => {
+          if (key === "photo") data.append(key, value);
+          else if (Array.isArray(value)) value.forEach((item) => data.append(key, item));
+          else if (value !== null && value !== undefined) data.append(key, String(value));
+        });
+        await chatApi.createOpenCommunity(data);
+      } else {
+        await chatApi.createOpenCommunity(fields);
+      }
       window.dispatchEvent(new Event("mhtalk:openchat-updated"));
       toast.success("Community submitted for review. It will appear in discovery after approval.");
       app.popPanel();
@@ -49,6 +60,10 @@ export default function OpenCommunityCreatePanel() {
           <textarea id="openchat-description" required maxLength={255} rows={3} value={form.description} onChange={update("description")} placeholder="What will members talk about?" />
         </div>
         <div className="field">
+          <label htmlFor="openchat-cover">Community cover</label>
+          <input id="openchat-cover" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setForm((current) => ({ ...current, photo: event.target.files?.[0] || null }))} />
+        </div>
+        <div className="field">
           <label htmlFor="openchat-category">Category</label>
           <select id="openchat-category" value={form.category} onChange={update("category")}>{CATEGORIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
         </div>
@@ -69,6 +84,7 @@ export default function OpenCommunityCreatePanel() {
           </select>
         </div>
         {form.join_mode === "CODE" ? <div className="field"><label htmlFor="openchat-code">Community access code</label><input id="openchat-code" required minLength={4} maxLength={32} value={form.join_code} onChange={update("join_code")} autoComplete="new-password" /></div> : null}
+        {form.join_mode === "APPROVAL" ? <div className="field"><label htmlFor="openchat-question">Question for people requesting to join</label><input id="openchat-question" maxLength={255} value={form.join_question} onChange={update("join_question")} placeholder="Optional" /></div> : null}
         <div className="field">
           <label htmlFor="openchat-profile-name">Your name in this community</label>
           <input id="openchat-profile-name" maxLength={50} value={form.display_name} onChange={update("display_name")} placeholder="Optional; your account name is not shown by default" />

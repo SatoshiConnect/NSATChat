@@ -11,6 +11,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import generics, permissions, status
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.pagination import LimitOffsetPagination
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
@@ -398,6 +399,41 @@ class PostCommentsAPIView(APIView):
                 "author", "author__profile", "sticker_asset", "sticker_asset__item"
             ).get(pk=comment.pk)
         return Response(PostCommentSerializer(comment, context={"request": request}).data, status=status.HTTP_201_CREATED)
+
+
+class PostRewardOrderAPIView(APIView):
+    """Create a normal paid Market order gifted to a visible post's author."""
+    permission_classes = (permissions.IsAuthenticated,)
+    throttle_classes = (ScopedRateThrottle,)
+    throttle_scope = "marketplace_purchase"
+
+    def post(self, request, pk):
+        post = get_object_or_404(visible_posts_for(request.user).select_related("author"), pk=pk)
+        if post.author_id == request.user.id:
+            return Response({"code": "cannot_gift_to_self"}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            item_id = int(request.data.get("item_id"))
+            idempotency_key = str(request.data.get("idempotency_key", ""))
+            from uuid import UUID
+            UUID(idempotency_key)
+        except (TypeError, ValueError, AttributeError):
+            return Response({"code": "invalid_order_request"}, status=status.HTTP_400_BAD_REQUEST)
+
+        from apps.marketplace.models import DigitalItem
+        from apps.marketplace.services import MarketplaceError, create_order, order_payload
+
+        item = get_object_or_404(DigitalItem, pk=item_id, state=DigitalItem.State.APPROVED, kind=DigitalItem.Kind.STICKER_PACK)
+        try:
+            order = create_order(
+                buyer=request.user,
+                item=item,
+                idempotency_key=idempotency_key,
+                gift_recipient=post.author,
+                gift_post_id=post.pk,
+            )
+        except MarketplaceError as exc:
+            return Response({"code": exc.code}, status=exc.status)
+        return Response(order_payload(order), status=status.HTTP_201_CREATED)
 
 
 class PostCommentDetailAPIView(APIView):

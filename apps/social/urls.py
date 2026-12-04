@@ -5,6 +5,7 @@ from .views import (
     PostDetailAPIView,
     PostFeedAPIView,
     PostReportAPIView,
+    PostRewardOrderAPIView,
     SocialFollowAPIView,
     SocialFollowListAPIView,
     SocialFollowRequestsAPIView,
@@ -29,4 +30,5 @@ urlpatterns = [
     path("posts/<int:pk>/comments/", PostCommentsAPIView.as_view(), name="post-comments"),
     path("posts/<int:post_pk>/comments/<int:comment_pk>/", PostCommentDetailAPIView.as_view(), name="post-comment-detail"),
     path("posts/<int:pk>/report/", PostReportAPIView.as_view(), name="post-report"),
+    path("posts/<int:pk>/rewards/", PostRewardOrderAPIView.as_view(), name="post-reward-order"),
 ]

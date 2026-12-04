@@ -139,6 +139,7 @@ def order_payload(order, now=None):
                 "recipient_id": order.gift_recipient_id,
                 "recipient_name": order.gift_recipient_name,
                 "status_id": order.gift_status_id,
+                "social_post_id": order.gift_post_id,
             }
             if order.gift_recipient_id
             else None
@@ -166,7 +167,7 @@ def _close_stale_orders(buyer, item, now):
     ).exclude(payments__tx_hash__gt="").update(state=MarketplaceOrder.State.EXPIRED)
 
 
-def _validate_gift(buyer, item, recipient, gift_status, now):
+def _validate_gift(buyer, item, recipient, gift_status, gift_post_id, now):
     """Refuse a gift that would pay for something the recipient cannot keep."""
     if recipient is None:
         raise MarketplaceError("gift_status_required")
@@ -176,25 +177,26 @@ def _validate_gift(buyer, item, recipient, gift_status, now):
         raise MarketplaceError("cannot_gift_to_creator")
     if not recipient.is_active or recipient.is_deleted:
         raise MarketplaceError("recipient_unavailable", status=404)
-    if gift_status is None:
+    if (gift_status is None) == (gift_post_id is None):
         raise MarketplaceError("gift_status_required")
-    if gift_status.user_id != recipient.pk:
-        raise MarketplaceError("gift_status_not_recipients", status=409)
-    if gift_status.is_deleted or gift_status.expires_at <= now:
-        # The gift is tied to a Story that is still live, so paying for an
-        # expired one would buy an item nobody can open from that Story.
-        raise MarketplaceError("gift_status_expired", status=409)
-    from apps.accounts.models import Contact
-    from apps.status.policies import can_view_status
+    if gift_status is not None:
+        if gift_status.user_id != recipient.pk:
+            raise MarketplaceError("gift_status_not_recipients", status=409)
+        if gift_status.is_deleted or gift_status.expires_at <= now:
+            raise MarketplaceError("gift_status_expired", status=409)
+        from apps.accounts.models import Contact
+        from apps.status.policies import can_view_status
 
-    contact_ids = set(Contact.objects.filter(owner=buyer).values_list("contact_user_id", flat=True))
-    if not can_view_status(gift_status, buyer, contact_ids):
-        raise MarketplaceError("gift_status_not_visible", status=403)
+        contact_ids = set(Contact.objects.filter(owner=buyer).values_list("contact_user_id", flat=True))
+        if not can_view_status(gift_status, buyer, contact_ids):
+            raise MarketplaceError("gift_status_not_visible", status=403)
+    elif not gift_post_id or int(gift_post_id) < 1:
+        raise MarketplaceError("gift_post_required")
     if MarketplaceEntitlement.objects.filter(owner=recipient, item=item, revoked_at__isnull=True).exists():
         raise MarketplaceError("recipient_already_owns", status=409)
 
 
-def create_order(*, buyer, item, idempotency_key, gift_recipient=None, gift_status=None):
+def create_order(*, buyer, item, idempotency_key, gift_recipient=None, gift_status=None, gift_post_id=None):
     """Price an item, snapshot its split and open the transfers to be signed.
 
     With ``gift_recipient`` the buyer pays exactly the same transfers, but the
@@ -209,9 +211,9 @@ def create_order(*, buyer, item, idempotency_key, gift_recipient=None, gift_stat
         raise MarketplaceError("item_unavailable", status=404)
     if item.creator_id == buyer.id:
         raise MarketplaceError("cannot_buy_own_item")
-    is_gift = gift_recipient is not None or gift_status is not None
+    is_gift = gift_recipient is not None or gift_status is not None or gift_post_id is not None
     if is_gift:
-        _validate_gift(buyer, item, gift_recipient, gift_status, timezone.now())
+        _validate_gift(buyer, item, gift_recipient, gift_status, gift_post_id, timezone.now())
     elif MarketplaceEntitlement.objects.filter(owner=buyer, item=item).exists():
         # Paying twice for the same item must never be possible.
         raise MarketplaceError("already_owned", status=409)
@@ -239,7 +241,7 @@ def create_order(*, buyer, item, idempotency_key, gift_recipient=None, gift_stat
 
     existing = MarketplaceOrder.objects.filter(buyer=buyer, idempotency_key=idempotency_key).first()
     if existing:
-        if existing.item_id != item.pk or (existing.gift_recipient_id or None) != (gift_recipient.pk if gift_recipient else None):
+        if existing.item_id != item.pk or (existing.gift_recipient_id or None) != (gift_recipient.pk if gift_recipient else None) or existing.gift_status_id != getattr(gift_status, "pk", None) or existing.gift_post_id != gift_post_id:
             raise MarketplaceError("idempotency_key_reused", status=409)
         return existing
 
@@ -254,7 +256,7 @@ def create_order(*, buyer, item, idempotency_key, gift_recipient=None, gift_stat
             get_user_model().objects.select_for_update().only("pk").get(pk=buyer.pk)
             replay = MarketplaceOrder.objects.filter(buyer=buyer, idempotency_key=idempotency_key).first()
             if replay:
-                if replay.item_id != item.pk or (replay.gift_recipient_id or None) != (gift_recipient.pk if gift_recipient else None):
+                if replay.item_id != item.pk or (replay.gift_recipient_id or None) != (gift_recipient.pk if gift_recipient else None) or replay.gift_status_id != getattr(gift_status, "pk", None) or replay.gift_post_id != gift_post_id:
                     raise MarketplaceError("idempotency_key_reused", status=409)
                 return replay
             _close_stale_orders(buyer, item, now)
@@ -290,6 +292,7 @@ def create_order(*, buyer, item, idempotency_key, gift_recipient=None, gift_stat
                 gift_recipient=gift_recipient,
                 gift_recipient_name=gift_name,
                 gift_status=gift_status,
+                gift_post_id=gift_post_id,
             )
             OrderPayment.objects.create(
                 order=order,
@@ -315,6 +318,7 @@ def create_order(*, buyer, item, idempotency_key, gift_recipient=None, gift_stat
                     "platform_fee_nsat": platform_fee,
                     "gift_recipient_id": gift_recipient.pk if gift_recipient else None,
                     "gift_status_id": gift_status.pk if gift_status else None,
+                    "gift_post_id": gift_post_id,
                 },
             )
     except IntegrityError:
@@ -595,6 +599,7 @@ def ensure_settlement_records(order):
                 "recipient_id": order.gift_recipient_id,
                 "item": order.item,
                 "status_id": order.gift_status_id,
+                "social_post_id": order.gift_post_id,
                 "simulation_only": False,
             },
         )

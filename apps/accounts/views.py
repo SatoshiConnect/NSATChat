@@ -174,6 +174,7 @@ class GoogleLoginAPIView(APIView):
             return Response({"detail": "Google sign-in could not be verified. Please try again."}, status=status.HTTP_401_UNAUTHORIZED)
 
         user = User.objects.filter(google_sub=subject).first()
+        is_new_user = user is None
         if user is None:
             # Never silently merge accounts by email. Existing NSAT identities
             # are linked to their immutable Google subject by the migration.
@@ -197,6 +198,8 @@ class GoogleLoginAPIView(APIView):
         return Response(
             {
                 "message": "Login successful.",
+                "is_new_user": is_new_user,
+                "auth_provider": "google",
                 "access": str(refresh.access_token),
                 "refresh": str(refresh),
                 "user": UserSerializer(user, context={"viewer": user}).data,

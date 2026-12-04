@@ -851,6 +851,10 @@ button.status-composer__privacy:hover {
 .social-post__text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
 .social-post__image { display: block; width: 100%; max-height: 600px; object-fit: contain; border-radius: 12px; background: var(--input-bg); }
 .social-post__media { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; overflow: hidden; border-radius: 12px; }
+.social-post__video-wrap { min-width: 0; }
+.social-post__video-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 10px 12px; color: var(--muted); font-size: var(--fs-sm); }
+.social-post__video-error button, .social-post__video-error a { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 10px; border: 1px solid var(--divider); border-radius: 9px; background: var(--panel-bg); color: var(--accent); font: inherit; text-decoration: none; cursor: pointer; }
+.social-post__video-error button:disabled { opacity: .65; cursor: wait; }
 .social-post__reaction-picker { display: flex; flex: 1 1 auto; min-width: 0; flex-wrap: wrap; gap: 4px; }
 .social-post__hashtags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -4px; }
 .social-post__hashtags button { padding: 0; border: 0; background: transparent; color: var(--link); cursor: pointer; }

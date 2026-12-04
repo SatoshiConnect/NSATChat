@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Copy, Download, Forward, Heart, Info, MoreVertical, Pencil, Pin, PinOff, Reply, Smile, Star, StarOff, Trash2, CheckSquare, X } from "lucide-react";
+import { Copy, Download, Flag, Forward, Heart, Info, MoreVertical, Pencil, Pin, PinOff, Reply, Smile, Star, StarOff, Trash2, CheckSquare, X } from "lucide-react";
 import { errorMessage, mediaUrl } from "../../api/client";
-import { contactsApi } from "../../api/endpoints";
+import { chatApi, contactsApi } from "../../api/endpoints";
 import { formatPhone, phoneDigits } from "../../utils/phone";
 import { callUser } from "../calls/callUser";
 import { useMediaQuery } from "../../hooks";
 import { toast } from "../../services/toast";
 import { applyMessagePatch, openChatWith, reactTo, retryMessage, sendFile, sendText, toggleStar, togglePinMessage, votePoll } from "../../store/actions";
 import { createWalletRequestMessage } from "../../features/wallet/paymentRequest";
+import { walletAddressStorageKey } from "../../features/wallet/storageKeys";
 import { getState, useStore } from "../../store/store";
 import { attachmentKind, contactsByUser, displayUserName, groupAbilities, isSavedContact, messageKind, profileName, roomTitle, canOpenViewOnceHere } from "../../utils/messages";
 import { askBlock } from "../chat-list/roomMenu";
@@ -68,6 +69,8 @@ export default function Conversation({ roomId }) {
   const [walletRequestOpen, setWalletRequestOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
+  const participants = room?.participants;
+  const isGroupRoom = Boolean(room?.isGroup);
 
   const title = room ? roomTitle(room, contactMap, me) : "";
   const isMember = room && (!room.isGroup || room.participants.some((p) => Number(p.user?.id) === Number(me.id)));
@@ -79,16 +82,16 @@ export default function Conversation({ roomId }) {
   const nameOf = useCallback(
     (userId) => {
       if (Number(userId) === Number(me.id)) return "You";
-      const participant = room?.participants.find((p) => Number(p.user?.id) === Number(userId));
+      const participant = participants?.find((p) => Number(p.user?.id) === Number(userId));
       if (participant?.community_display_name) return participant.community_display_name;
       const user = participant?.user;
       return user ? displayUserName(user, contactMap) : "Unknown";
     },
-    [room?.participants, contactMap, me.id],
+    [participants, contactMap, me.id],
   );
   const userOf = useCallback(
-    (userId) => (Number(userId) === Number(me.id) ? me : room?.participants.find((p) => Number(p.user?.id) === Number(userId))?.user || null),
-    [room?.participants, me],
+    (userId) => (Number(userId) === Number(me.id) ? me : participants?.find((p) => Number(p.user?.id) === Number(userId))?.user || null),
+    [participants, me],
   );
 
   // Header menu / contact & group info open the timer dialog through this event.
@@ -111,7 +114,7 @@ export default function Conversation({ roomId }) {
   const sendWalletRequest = useCallback(async (amount) => {
     setWalletRequestOpen(false);
     try {
-      const address = window.localStorage.getItem("satoshicore:messenger-wallet-address:v1") || "";
+      const address = window.localStorage.getItem(walletAddressStorageKey(me?.id)) || "";
       if (!/^G[A-Z2-7]{55}$/.test(address)) {
         toast.error("Add your public NSAT address in the Wallet tab before requesting NSAT.");
         app.openWallet({ view: "receive" });
@@ -121,11 +124,11 @@ export default function Conversation({ roomId }) {
     } catch {
       toast.error("Could not create a payment request. Try again.");
     }
-  }, [roomId, app]);
+  }, [roomId, app, me]);
 
   const messagesFor = useCallback(() => getState().messages[roomId]?.items || [], [roomId]);
 
-  const openInfo = useCallback(() => app.openDrawer(room?.isGroup ? "group" : "contact", { roomId }), [app, room?.isGroup, roomId]);
+  const openInfo = useCallback(() => app.openDrawer(isGroupRoom ? "group" : "contact", { roomId }), [app, isGroupRoom, roomId]);
 
   // Arrow-up in an empty composer edits your last message (like WhatsApp Web).
   useEffect(() => {
@@ -411,6 +414,21 @@ export default function Conversation({ roomId }) {
       isMember && !viewOnceMessage ? (message.is_pinned ? { label: "Unpin", icon: PinOff, onClick: () => togglePinMessage(roomId, message) } : { label: "Pin", icon: Pin, onClick: () => togglePinMessage(roomId, message) }) : null,
       viewOnceMessage ? null : message.is_starred ? { label: "Unstar", icon: StarOff, onClick: () => toggleStar(roomId, [message], false) } : { label: "Star", icon: Star, onClick: () => toggleStar(roomId, [message], true) },
       canEdit(message, me.id) ? { label: "Edit", icon: Pencil, onClick: () => { setReplyTo(null); setEditing(message); } } : null,
+      room.isOpenCommunity && !isOwn && message.id && !message.is_deleted ? {
+        label: "Report message",
+        icon: Flag,
+        danger: true,
+        onClick: async () => {
+          const details = window.prompt("Tell community moderators why this message should be reviewed.") || "";
+          if (!details.trim()) return;
+          try {
+            await chatApi.reportOpenCommunity(room.openCommunityId, "OTHER", details.trim(), { target_message_id: message.id });
+            toast("Message reported to community moderators");
+          } catch (error) {
+            toast.error(errorMessage(error));
+          }
+        },
+      } : null,
       { label: "Select", icon: CheckSquare, onClick: () => { setSelectMode(true); setSelectedIds([message.id]); } },
       { divider: true },
       { label: "Delete", icon: Trash2, danger: true, onClick: () => setDialog({ type: "delete", messages: [message] }) },

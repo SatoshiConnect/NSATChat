@@ -5,7 +5,9 @@ import reactRefresh from 'eslint-plugin-react-refresh'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist', 'dist.rollback*', 'dist.next']),
+  // Versioned build/rollback snapshots are deployment artifacts, not source.
+  // Ignore all of them so lint stays focused on the maintained application.
+  globalIgnores(['dist', 'dist.*', 'dist-*', 'test-results', 'playwright-report', 'coverage']),
   {
     files: ['**/*.{js,jsx}'],
     extends: [

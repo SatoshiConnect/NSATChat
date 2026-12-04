@@ -53,6 +53,8 @@ from .models import (
     VoiceNote,
     ChatClear,
     MessageReceipt,
+    OpenCommunity,
+    OpenCommunityBan,
 
 )
 from .models import StarredMessage, Attachment, Reaction
@@ -262,6 +264,9 @@ class ChatRoomInfoAPIView(APIView):
             return Response({"detail": "Only group info can be edited here."}, status=status.HTTP_400_BAD_REQUEST)
         if not can_edit_group_info(request.user, room):
             return Response({"detail": "Only group admins can edit group info."}, status=status.HTTP_403_FORBIDDEN)
+        community = OpenCommunity.objects.filter(room=room).first()
+        if community and community.owner_id != request.user.pk:
+            return Response({"detail": "Only the community owner can edit its public group details."}, status=status.HTTP_403_FORBIDDEN)
 
         changed_fields = []
         if "name" in request.data:
@@ -293,7 +298,12 @@ class ChatRoomInfoAPIView(APIView):
         if not changed_fields:
             return Response({"detail": "Provide a group name, description or photo to update."}, status=status.HTTP_400_BAD_REQUEST)
         changed_fields.append("updated_at")
-        room.save(update_fields=list(dict.fromkeys(changed_fields)))
+        with transaction.atomic():
+            room.save(update_fields=list(dict.fromkeys(changed_fields)))
+            if community:
+                community.state = OpenCommunity.State.PENDING
+                community.published_at = None
+                community.save(update_fields=("state", "published_at", "updated_at"))
         broadcast_room_changed(room.id, "updated")
         return Response(ChatRoomSerializer(room, context={"request": request}).data)
 
@@ -401,7 +411,7 @@ class ChatRoomListAPIView(generics.ListAPIView):
                 _pinned_at=Subquery(membership.values("pinned_at")[:1]),
             )
             .filter(Q(_hidden_from_list=False) | Q(_has_message_after_clear=True))
-            .select_related("created_by")
+            .select_related("created_by", "open_community")
             .prefetch_related("participants__user__profile")
             .distinct()
             .order_by(
@@ -2290,6 +2300,9 @@ class AddParticipantAPIView(APIView):
             user_ids = parse_id_list(raw_many)
             if not user_ids:
                 return Response({"error": "Select at least one contact."}, status=status.HTTP_400_BAD_REQUEST)
+            community = OpenCommunity.objects.filter(room=room).first()
+            if community and OpenCommunityBan.objects.filter(community=community, user_id__in=user_ids).exists():
+                return Response({"error": "One or more selected users are banned from this community."}, status=status.HTTP_403_FORBIDDEN)
             users = list(User.objects.filter(pk__in=user_ids, is_active=True))
             added = []
             for user in users:
@@ -2319,6 +2332,10 @@ class AddParticipantAPIView(APIView):
                 },
                 status=status.HTTP_404_NOT_FOUND,
             )
+
+        community = OpenCommunity.objects.filter(room=room).first()
+        if community and OpenCommunityBan.objects.filter(community=community, user=user).exists():
+            return Response({"error": "This user is banned from the community."}, status=status.HTTP_403_FORBIDDEN)
 
         participant, created = Participant.objects.get_or_create(
             room=room,
@@ -2394,6 +2411,12 @@ class RemoveParticipantAPIView(APIView):
                         },
                         status=status.HTTP_400_BAD_REQUEST,
                     )
+
+            community = OpenCommunity.objects.filter(room=participant.room).first()
+            if community and participant.user_id == community.owner_id:
+                return Response({"error": "The community owner cannot be removed. Transfer ownership first."}, status=status.HTTP_400_BAD_REQUEST)
+            if community and participant.is_admin and community.owner_id != request.user.pk:
+                return Response({"error": "Only the community owner can remove another admin."}, status=status.HTTP_403_FORBIDDEN)
 
         except Participant.DoesNotExist:
 
@@ -2474,6 +2497,12 @@ class LeaveGroupAPIView(APIView):
 
 
     def post(self, request, room_id):
+        community = OpenCommunity.objects.filter(room_id=room_id).only("owner_id").first()
+        if community and community.owner_id == request.user.pk:
+            return Response(
+                {"error": "The community owner cannot leave before transferring ownership."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         try:
             participant = Participant.objects.get(
                 room_id=room_id,
@@ -2653,6 +2682,12 @@ class ParticipantAdminAPIView(APIView):
             return Response({"detail": "Only group admins can change admins."}, status=status.HTTP_403_FORBIDDEN)
         participant = get_object_or_404(Participant, room=room, user_id=user_id)
         make_admin = str(request.data.get("is_admin", "true")).lower() in ("true", "1", "on")
+        community = OpenCommunity.objects.filter(room=room).first()
+        if community:
+            if participant.user_id == community.owner_id and not make_admin:
+                return Response({"detail": "The community owner must remain an admin."}, status=status.HTTP_400_BAD_REQUEST)
+            if community.owner_id != request.user.pk:
+                return Response({"detail": "Only the community owner can change admin roles."}, status=status.HTTP_403_FORBIDDEN)
         if not make_admin:
             if participant.user_id == room.created_by_id:
                 return Response({"detail": "The group creator is always an admin."}, status=status.HTTP_400_BAD_REQUEST)

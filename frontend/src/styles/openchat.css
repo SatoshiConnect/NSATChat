@@ -39,3 +39,14 @@
 .openchat-create .field label { color: var(--text-strong); font-size: var(--fs-sm); font-weight: 600; }
 .openchat-create .field input,.openchat-create .field textarea,.openchat-create .field select { width: 100%; min-width: 0; padding: 10px 11px; color: var(--text); background: var(--panel-raised); border: 1px solid var(--divider); border-radius: 10px; font-size: 16px; }
 .openchat-create__submit { justify-self: stretch; min-height: 44px; }
+.openchat-editor { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--divider); border-radius: 12px; background: var(--panel); }
+.openchat-editor > strong { color: var(--text-strong); }
+.openchat-editor > label { display: grid; gap: 5px; color: var(--text-muted); font-size: var(--fs-xs); }
+.openchat-editor input:not([type="checkbox"]),.openchat-editor textarea,.openchat-editor select { width: 100%; min-width: 0; padding: 9px; color: var(--text); background: var(--panel-raised); border: 1px solid var(--divider); border-radius: 9px; font: inherit; }
+.openchat-editor input[type="file"] { font-size: 12px; }
+.openchat-editor__check { display: flex !important; align-items: center; gap: 8px !important; }
+.openchat-editor > p { margin: 0; color: var(--text-muted); font-size: var(--fs-xs); }
+.openchat-editor > button { justify-content: center; min-height: 40px; }
+.openchat-request--report { align-items: flex-start; }
+.openchat-load-more { display: flex; justify-content: center; gap: 8px; width: calc(100% - 24px); margin: 4px 12px 20px; }
+.openchat-role-help { margin: 0; color: var(--text-muted); font-size: var(--fs-xs); line-height: 1.4; }
