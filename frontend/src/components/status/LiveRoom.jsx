@@ -7,7 +7,7 @@ import { walletApi } from "../../features/wallet/api";
 import { toast } from "../../services/toast";
 import { Avatar, Spinner } from "../common/ui";
 import { useApp } from "../layout/AppContext";
-import { cameraConstraints, switchCameraTrack } from "./liveCamera";
+import { cameraConstraints, createCameraFilterPipeline, switchCameraTrack } from "./liveCamera";
 import "../../styles/social-live.css";
 
 const STICKERS = [
@@ -31,6 +31,8 @@ export default function LiveRoom({ mode, stream: initialStream = null, onClose }
   const [remoteStream, setRemoteStream] = useState(null);
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraFacing, setCameraFacing] = useState("user");
+  const [cameraFilter, setCameraFilter] = useState("original");
+  const [filtersAvailable, setFiltersAvailable] = useState(true);
   const [cameraOff, setCameraOff] = useState(false);
   const [muted, setMuted] = useState(false);
   const [audioEnabled, setAudioEnabled] = useState(false);
@@ -49,6 +51,7 @@ export default function LiveRoom({ mode, stream: initialStream = null, onClose }
   const videoRef = useRef(null);
   const socketRef = useRef(null);
   const streamRef = useRef(null);
+  const cameraPipelineRef = useRef(null);
   const roomRef = useRef(null);
   const remoteTracksRef = useRef(new Map());
   const endingRef = useRef(false);
@@ -83,6 +86,8 @@ export default function LiveRoom({ mode, stream: initialStream = null, onClose }
 
   const closeMedia = useCallback(() => {
     streamRef.current?.getTracks().forEach((track) => track.stop());
+    cameraPipelineRef.current?.stop();
+    cameraPipelineRef.current = null;
     streamRef.current = null;
     setLocalStream(null);
     setRemoteStream(null);
@@ -159,7 +164,7 @@ export default function LiveRoom({ mode, stream: initialStream = null, onClose }
             if (hostMode) {
               const media = streamRef.current;
               if (!media) throw new Error("Camera and microphone are no longer available.");
-              const videoTrack = media.getVideoTracks()[0];
+              const videoTrack = cameraPipelineRef.current?.track || media.getVideoTracks()[0];
               const audioTrack = media.getAudioTracks()[0];
               if (!videoTrack || videoTrack.readyState !== "live") throw new Error("The camera has no active video track.");
               await room.localParticipant.publishTrack(videoTrack, { source: Track.Source.Camera, simulcast: true });
@@ -244,6 +249,7 @@ export default function LiveRoom({ mode, stream: initialStream = null, onClose }
       if (!navigator.mediaDevices?.getUserMedia) throw new Error("Camera is not available in this browser.");
       const media = await navigator.mediaDevices.getUserMedia(cameraConstraints(cameraFacing, { audio: true }));
       streamRef.current = media;
+      setFiltersAvailable(true);
       setLocalStream(media);
       setCameraReady(true);
     } catch (error) {
@@ -266,11 +272,12 @@ export default function LiveRoom({ mode, stream: initialStream = null, onClose }
         previousTrack,
         replace: async (track) => {
           if (stream && !publication?.track) throw new Error("The live camera is still connecting. Try again in a moment.");
-          if (publication?.track) await publication.track.replaceTrack(track, true);
+          if (cameraPipelineRef.current) await cameraPipelineRef.current.replaceSource(track);
+          else if (publication?.track) await publication.track.replaceTrack(track, true);
         },
       });
       nextTrack.enabled = !cameraOff;
-      const nextStream = new MediaStream([...previousStream.getAudioTracks(), nextTrack]);
+      const nextStream = new MediaStream([...previousStream.getAudioTracks(), cameraPipelineRef.current?.track || nextTrack]);
       streamRef.current = nextStream;
       setLocalStream(nextStream);
       setCameraFacing(nextFacing);
@@ -336,6 +343,43 @@ export default function LiveRoom({ mode, stream: initialStream = null, onClose }
     streamRef.current?.getVideoTracks().forEach((track) => { track.enabled = !next; });
     setCameraOff(next);
   };
+  const chooseCameraFilter = async (filter) => {
+    if (busy || filter === cameraFilter) return;
+    const media = streamRef.current;
+    const sourceTrack = media?.getVideoTracks()[0];
+    if (!media || !sourceTrack) return;
+    setBusy(true);
+    setWarning("");
+    let newPipeline = null;
+    try {
+      const publication = roomRef.current?.localParticipant.getTrackPublication(Track.Source.Camera);
+      if (filter === "original") {
+        if (publication?.track) await publication.track.replaceTrack(sourceTrack, true);
+        cameraPipelineRef.current?.stop();
+        cameraPipelineRef.current = null;
+        setLocalStream(media);
+      } else if (cameraPipelineRef.current) {
+        cameraPipelineRef.current.setFilter(filter);
+      } else {
+        newPipeline = await createCameraFilterPipeline(sourceTrack, { filter });
+        if (!newPipeline.filtersAvailable) {
+          newPipeline.stop();
+          newPipeline = null;
+          setFiltersAvailable(false);
+          throw new Error("Camera filters are not supported in this browser. Original video is still available.");
+        }
+        if (publication?.track) await publication.track.replaceTrack(newPipeline.track, true);
+        cameraPipelineRef.current = newPipeline;
+        setLocalStream(new MediaStream([newPipeline.track, ...media.getAudioTracks()]));
+      }
+      setCameraFilter(filter);
+    } catch (error) {
+      if (newPipeline && cameraPipelineRef.current !== newPipeline) newPipeline.stop();
+      setWarning(errorMessage(error, "Could not apply that camera filter. Your current video is still on."));
+    } finally {
+      setBusy(false);
+    }
+  };
   const toggleMuted = () => {
     const next = !muted;
     streamRef.current?.getAudioTracks().forEach((track) => { track.enabled = !next; });
@@ -352,7 +396,7 @@ export default function LiveRoom({ mode, stream: initialStream = null, onClose }
 
   return (
     <section className={`social-live-room${hostMode ? " is-host" : " is-viewer"}`} role="dialog" aria-modal="true" aria-label={hostMode ? "Start a live video" : "Watch live video"}>
-      <video ref={videoRef} className={`social-live-room__video${hostMode ? " is-host-preview" : ""}${hostMode && cameraFacing === "user" ? " is-selfie" : ""}`} autoPlay playsInline muted={hostMode || !audioEnabled} aria-label={hostMode ? "Camera preview" : "Live video"} onClick={() => { if (!hostMode && !audioEnabled) void toggleLiveAudio(); }} />
+      <video ref={videoRef} className={`social-live-room__video${hostMode ? " is-host-preview" : ""}`} autoPlay playsInline muted={hostMode || !audioEnabled} aria-label={hostMode ? "Camera preview" : "Live video"} onClick={() => { if (!hostMode && !audioEnabled) void toggleLiveAudio(); }} />
       {!hostMode && !remoteStream ? <div className="social-live-room__waiting"><Radio size={38} /><strong>{connecting ? "Connecting to live…" : "Waiting for the creator’s video…"}</strong><span>Keep this screen open while the connection is made.</span></div> : null}
       {hostMode && !cameraReady ? <div className="social-live-room__preflight"><div className="social-live-room__preflight-card"><span className="social-live-room__eyebrow"><Radio size={15} /> VERTICAL LIVE</span><h2>Go live with your community</h2><p>Live video is delivered through the NSAT media server. Audience capacity is configured for this server.</p><label>Live title<input value={stream?.title || ""} onChange={(event) => setStream((current) => ({ ...(current || {}), title: event.target.value.slice(0, 100) }))} maxLength={100} placeholder="What are you sharing?" /></label><button type="button" className="social-live-room__primary" onClick={enableCamera} disabled={busy}>{busy ? <Spinner size={17} /> : <Camera size={17} />} Turn on camera</button><small>Only start after you allow camera and microphone access.</small></div></div> : null}
       <header className="social-live-room__top">
@@ -376,6 +420,9 @@ export default function LiveRoom({ mode, stream: initialStream = null, onClose }
         <div className="social-live-room__quick-actions">{REACTIONS.map((reaction) => <button key={reaction} type="button" aria-label={`React ${reaction}`} onClick={() => void submitEvent("REACTION", { text: reaction })}>{reaction}</button>)}<button type="button" aria-label="Open free gifts" onClick={() => setShowGifts((value) => !value)}><Gift size={17} /></button><button type="button" aria-label="More live actions" onClick={() => setWarning("Live reports and moderation are coming soon.")}><ArrowDown size={17} /></button></div>
       </div> : null}
       {showGifts && stream ? <div className="social-live-room__gifts" role="dialog" aria-label="Live gifts"><span className="social-live-room__gift-heading">Free gifts</span>{STICKERS.map(([code, emoji, label]) => <button type="button" key={`free-${code}`} disabled={busy} onClick={() => { setShowGifts(false); void submitEvent("STICKER", { sticker_code: code }); }}><span>{emoji}</span><small>{label}</small></button>)}{ownedStickers.length ? <span className="social-live-room__gift-heading">My Marketplace stickers</span> : null}{ownedStickers.map((sticker) => <button type="button" key={`owned-${sticker.id}`} disabled={busy} onClick={() => { setShowGifts(false); void submitEvent("STICKER", { sticker_asset_id: sticker.id }); }}><img src={sticker.file} alt="" /><small>{sticker.pack_title}</small></button>)}{giftLoading ? <span className="social-live-room__gift-loading">Loading your sticker library…</span> : null}</div> : null}
+      {hostMode && cameraReady ? <div className="social-live-room__filters" role="group" aria-label="Live camera filters">
+        {[["original", "Original"], ["soft", "Soft"], ["glow", "Glow"]].map(([value, label]) => <button type="button" key={value} aria-pressed={cameraFilter === value} disabled={!filtersAvailable || busy} onClick={() => void chooseCameraFilter(value)}>{label}</button>)}
+      </div> : null}
       {hostMode && cameraReady && !stream ? <div className="social-live-room__start"><button type="button" onClick={startLive} disabled={busy}>{busy ? <Spinner size={18} /> : <Radio size={18} />} Start live video</button><button type="button" className="social-live-room__camera-toggle" onClick={switchCamera} disabled={busy} aria-label={`Switch to ${cameraFacing === "user" ? "back" : "front"} camera` }>{busy ? <Spinner size={18} /> : <SwitchCamera size={18} />}</button><button type="button" className="social-live-room__camera-toggle" onClick={toggleCamera} aria-label={cameraOff ? "Turn camera on" : "Turn camera off"}>{cameraOff ? <VideoOff size={18} /> : <Video size={18} />}</button><button type="button" className="social-live-room__camera-toggle" onClick={toggleMuted} aria-label={muted ? "Unmute microphone" : "Mute microphone"}>{muted ? <MicOff size={18} /> : <Mic size={18} />}</button></div> : null}
       {hostMode && cameraReady && stream ? <div className="social-live-room__host-controls"><button type="button" className="social-live-room__camera-toggle" onClick={switchCamera} disabled={busy} aria-label={`Switch to ${cameraFacing === "user" ? "back" : "front"} camera`}>{busy ? <Spinner size={18} /> : <SwitchCamera size={18} />}</button><button type="button" className="social-live-room__camera-toggle" onClick={toggleCamera} aria-label={cameraOff ? "Turn camera on" : "Turn camera off"}>{cameraOff ? <VideoOff size={18} /> : <Video size={18} />}</button><button type="button" className="social-live-room__camera-toggle" onClick={toggleMuted} aria-label={muted ? "Unmute microphone" : "Mute microphone"}>{muted ? <MicOff size={18} /> : <Mic size={18} />}</button><button type="button" onClick={endLive}>End live</button></div> : null}
       {!hostMode && connecting ? <span className="social-live-room__connecting"><Spinner size={15} /> Connecting</span> : null}

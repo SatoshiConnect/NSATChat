@@ -24,7 +24,6 @@
 .social-live-room { position: fixed; inset: 0; z-index: 1200; overflow: hidden; color: #fff; background: #080909; isolation: isolate; }
 .social-live-room__video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #080909; }
 .social-live-room__video.is-host-preview { object-fit: contain; }
-.social-live-room__video.is-selfie { transform: scaleX(-1); }
 .social-live-room__video:not([src]) { opacity: .98; }
 .social-live-room__top { position: absolute; top: max(12px, env(safe-area-inset-top)); left: 14px; right: 14px; display: flex; align-items: center; gap: 10px; z-index: 3; }
 .social-live-room__top > button { display: grid; place-items: center; width: 40px; height: 40px; flex: 0 0 auto; border: 0; border-radius: 50%; color: #fff; background: #0008; cursor: pointer; }
@@ -78,6 +77,10 @@
 .social-live-room__camera-toggle:disabled { opacity: .55; cursor: wait; }
 .social-live-room__host-controls { position: absolute; right: 14px; top: 42%; z-index: 3; display: grid; gap: 10px; justify-items: center; }
 .social-live-room__host-controls > button:last-child { padding: 8px 12px; border: 0; border-radius: 18px; color: white; background: #ed354d; font-weight: 700; cursor: pointer; }
+.social-live-room__filters { position: absolute; left: 14px; bottom: max(108px, calc(env(safe-area-inset-bottom) + 112px)); z-index: 4; display: flex; gap: 7px; }
+.social-live-room__filters button { min-height: 38px; padding: 0 12px; border: 1px solid #ffffff55; border-radius: 22px; color: #fff; background: #111b; font-size: .82rem; font-weight: 650; cursor: pointer; backdrop-filter: blur(8px); }
+.social-live-room__filters button[aria-pressed="true"] { border-color: #9cefc4; color: #071c14; background: #b9f6d2; }
+.social-live-room__filters button:disabled { opacity: .55; cursor: not-allowed; }
 .social-live-room__warning { position: absolute; top: 85px; left: 14px; right: 14px; z-index: 5; padding: 10px 12px; border-radius: 12px; color: white; background: #a92735dd; font-size: .85rem; }
 .social-live-room__waiting { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 32px; color: #fff; text-align: center; }
 .social-live-room__waiting span, .social-live-room__connecting, .social-live-room__security { color: #d0d2d3; font-size: .78rem; }

@@ -4,7 +4,8 @@ The Messenger Wallet is a first-party React feature rendered inside NSATChat. It
 
 ## Capabilities
 
-- Create or restore a non-custodial account in the browser. The S… recovery key is encrypted at rest on this device with PBKDF2-SHA256 and AES-256-GCM. The backend never receives it.
+- On first Google sign-in, the wallet is generated locally and linked to the signed-in SatoshiCore account automatically; users do not need to start wallet creation. The first-run screen then offers the recovery key and an encrypted Google backup. Users may defer backup, but must keep the recovery key safe to restore on another device.
+- Create or restore a non-custodial account in the browser. Auto-provisioned wallets use a non-extractable device key for AES-256-GCM encryption; password-protected wallets use PBKDF2-SHA256 and AES-256-GCM. The backend never receives the recovery key.
 - Read balance and recent activity through authenticated `/api/wallet/read/`.
 - Open a zero-balance wallet on Mainnet at zero fee when the live Core policy allows self-open. The owner must unlock and sign with that wallet's own key; NSATChat verifies the live policy and exact transaction before relaying it.
 - Generate a receive QR locally and create/share payment requests in one-to-one chats.
