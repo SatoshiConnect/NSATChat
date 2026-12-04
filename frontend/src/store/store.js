@@ -20,6 +20,7 @@ export const initialState = {
   messages: {}, // roomId -> { items: [], loaded, hasMore, loading }
   typing: {}, // roomId -> { userId: expiresAt }
   presence: {}, // userId -> { is_online, last_seen }
+  liveHosts: [], // user IDs currently publishing an active live video stream
   blocked: [], // user ids I blocked
   statusFeed: [],
   myStatuses: [],
@@ -225,6 +226,13 @@ export function reducer(state, action) {
     }
     case "presence/reset":
       return Object.keys(state.presence).length ? { ...state, presence: {} } : state;
+
+    case "live/hosts": {
+      const next = [...new Set((action.ids || []).map(Number).filter(Number.isFinite))].sort((a, b) => a - b);
+      return next.length === state.liveHosts.length && next.every((id, index) => id === state.liveHosts[index])
+        ? state
+        : { ...state, liveHosts: next };
+    }
 
     case "status/set":
       return { ...state, statusFeed: action.feed, myStatuses: action.mine, statusLoaded: true };

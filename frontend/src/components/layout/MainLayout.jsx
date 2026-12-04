@@ -2,10 +2,11 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react
 import { ShoppingBag, WalletCards } from "lucide-react";
 import { useMediaQuery } from "../../hooks";
 import { realtime } from "../../services/realtime";
+import { socialApi } from "../../api/endpoints";
 import { setTitleBadge } from "../../services/notify";
 import { consumeLaunchRoom } from "../../services/pwa";
 import { loadMessages, loadStatus, markRoomRead, setActiveRoom } from "../../store/actions";
-import { getState, useStore } from "../../store/store";
+import { dispatch, getState, useStore } from "../../store/store";
 import NavRail from "../navigation/NavRail";
 import { CallProvider } from "../calls/CallManager";
 import { AppContext } from "./AppContext";
@@ -154,6 +155,25 @@ export default function MainLayout({ onLogout }) {
 
   useEffect(() => setTitleBadge(totalUnread), [totalUnread]);
 
+  // Update LIVE profile badges app-wide, not only when the Social feed is open.
+  useEffect(() => {
+    let active = true;
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return;
+      socialApi.liveStreams()
+        .then((streams) => { if (active) dispatch({ type: "live/hosts", ids: streams.map((item) => item.host?.id) }); })
+        .catch(() => {});
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 15_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
+
   // Opening the panel that is already on top replaces it (no stacked copies
   // when a button is clicked several times).
   const pushPanel = useCallback(
@@ -266,6 +286,18 @@ export default function MainLayout({ onLogout }) {
   }, [setSection]);
 
   useEffect(() => {
+    const handler = (event) => {
+      const liveId = Number(event.detail?.live_id ?? event.detail);
+      if (!liveId) return;
+      window.__mhtalkPendingLiveId = liveId;
+      setSection("status");
+      window.setTimeout(() => window.dispatchEvent(new CustomEvent("mhtalk:focus-live", { detail: liveId })), 350);
+    };
+    window.addEventListener("mhtalk:open-live", handler);
+    return () => window.removeEventListener("mhtalk:open-live", handler);
+  }, [setSection]);
+
+  useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const statusId = Number(params.get("status"));
     if (!statusId) return;
@@ -275,6 +307,16 @@ export default function MainLayout({ onLogout }) {
     const search = params.toString();
     window.history.replaceState(window.history.state, "", `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`);
     window.setTimeout(() => window.dispatchEvent(new CustomEvent("mhtalk:open-status", { detail: { status_id: statusId, author_id: authorId } })), 0);
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const liveId = Number(params.get("live"));
+    if (!liveId) return;
+    params.delete("live");
+    const search = params.toString();
+    window.history.replaceState(window.history.state, "", `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`);
+    window.setTimeout(() => window.dispatchEvent(new CustomEvent("mhtalk:open-live", { detail: liveId })), 0);
   }, []);
 
   // Opened from a push notification (/?room=12): jump straight into that chat.
@@ -330,7 +372,12 @@ export default function MainLayout({ onLogout }) {
       {showMarketplace ? <MarketplacePanel /> : null}
     </>
   );
-  else if (section === "status") main = compact ? null : <StatusMain />;
+  else if (section === "status") main = compact ? null : (
+    <div className="status-desktop-layout">
+      <StatusPanel />
+      <StatusMain />
+    </div>
+  );
   else if (section === "today") main = <TodayNewsPanel />;
   else if (section === "ai" || section === "aiChat") main = <AssistantChat />;
   else if (showChat) main = <Conversation key={activeRoomId} roomId={activeRoomId} />;
@@ -354,7 +401,7 @@ export default function MainLayout({ onLogout }) {
       <CallProvider>
         <div className={`app ${drawer ? "has-drawer" : ""} ${mobileShowsMain ? "is-mobile-main" : ""} ${mobileShowsToday ? "is-mobile-today" : ""} ${showWallet ? "is-wallet-view" : ""} ${showMarketplace ? "is-marketplace-view" : ""}`}>
           <NavRail section={section === "aiChat" ? "chats" : section} onChange={setSection} onOpenMedia={openMedia} />
-          {!showWallet && !showMarketplace && section !== "today" ? (
+          {!showWallet && !showMarketplace && section !== "today" && !(section === "status" && !compact) ? (
             <aside className="sidebar">
               <div className="sidebar__stack">
                 <Suspense fallback={fallback}><SectionPanel key={section === "aiChat" ? "chats" : section} {...(section === "chats" ? { FriendsPanel: ContactsPanel } : {})} {...(section === "contacts" ? { onBack: () => setSection("home") } : {})} /></Suspense>
