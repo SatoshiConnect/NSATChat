@@ -5,6 +5,7 @@ import re
 from datetime import timedelta
 from uuid import uuid4
 
+from django.apps import apps
 from django.core import signing
 from django.core.signing import BadSignature, SignatureExpired
 from django.conf import settings
@@ -41,6 +42,43 @@ class SocialPostPagination(LimitOffsetPagination):
 
 LIVE_STICKERS = {"sparkles", "heart", "laugh", "clap", "fire", "thumbs-up", "hug", "party"}
 LIVE_REACTIONS = {"❤️", "👍", "😂", "😮", "🔥", "👏"}
+
+
+class SocialWalletRecipientAPIView(APIView):
+    """Resolve a live or post creator's wallet only when social policy allows it."""
+
+    permission_classes = [permissions.IsAuthenticated]
+    throttle_scope = "wallet_read"
+
+    def get(self, request):
+        raw_post_id = request.query_params.get("post_id", "")
+        recipient = None
+        if str(raw_post_id).isdigit():
+            post = visible_posts_for(request.user).filter(pk=int(raw_post_id)).select_related("author").first()
+            if post and post.author_id != request.user.id:
+                recipient = post.author
+        else:
+            raw_user_id = request.query_params.get("user_id", "")
+            if not str(raw_user_id).isdigit():
+                return Response({"code": "invalid_recipient"}, status=status.HTTP_400_BAD_REQUEST)
+            recipient = User.objects.filter(pk=int(raw_user_id), is_active=True, is_deleted=False).select_related("profile").first()
+            if recipient and recipient.id != request.user.id:
+                if recipient.id in blocked_user_ids(request.user.id) or request.user.id in blocked_user_ids(recipient.id):
+                    recipient = None
+                elif recipient.profile.social_private and not SocialFollow.objects.filter(
+                    follower=request.user, following=recipient, status=SocialFollow.ACCEPTED,
+                ).exists():
+                    recipient = None
+            else:
+                recipient = None
+        if not recipient:
+            return Response({"code": "recipient_unavailable"}, status=status.HTTP_404_NOT_FOUND)
+
+        wallet_link_model = apps.get_model("wallet_integration", "WalletLink")
+        link = wallet_link_model.objects.filter(user=recipient).only("address").first()
+        if not link:
+            return Response({"code": "recipient_wallet_not_connected"}, status=status.HTTP_404_NOT_FOUND)
+        return Response({"address": link.address, "network": "NSAT Mainnet ; October 2026 ; bc3098829fffc717"})
 
 
 def _live_user(user, request):

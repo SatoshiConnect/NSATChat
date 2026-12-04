@@ -19,6 +19,7 @@ from .views import (
     LiveStreamHeartbeatAPIView,
     LiveStreamReadyAPIView,
     LiveStreamTokenAPIView,
+    SocialWalletRecipientAPIView,
 )
 
 app_name = "social"
@@ -29,6 +30,7 @@ urlpatterns = [
     path("live/<int:pk>/ready/", LiveStreamReadyAPIView.as_view(), name="live-stream-ready"),
     path("live/<int:pk>/token/", LiveStreamTokenAPIView.as_view(), name="live-stream-token"),
     path("live/<int:pk>/end/", LiveStreamEndAPIView.as_view(), name="live-stream-end"),
+    path("wallet-recipient/", SocialWalletRecipientAPIView.as_view(), name="wallet-recipient"),
     path("follow-requests/", SocialFollowRequestsAPIView.as_view(), name="follow-requests"),
     path("users/<int:user_id>/follow/", SocialFollowAPIView.as_view(), name="user-follow"),
     path("users/<int:user_id>/mute/", SocialMuteAPIView.as_view(), name="user-mute"),

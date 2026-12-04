@@ -45,6 +45,27 @@ class SocialPostAPITests(TestCase):
         self.assertIn(public.id, ids)
         self.assertNotIn(private.id, ids)
 
+    def test_live_wallet_recipient_respects_social_visibility_and_blocking(self):
+        from apps.wallet_integration.models import WalletLink
+
+        self.author.profile.social_private = True
+        self.author.profile.save(update_fields=("social_private",))
+        WalletLink.objects.create(user=self.author, address="G" + "A" * 55)
+        url = f"/api/social/wallet-recipient/?user_id={self.author.id}"
+
+        hidden = self.stranger_client.get(url)
+        self.assertEqual(hidden.status_code, 404)
+
+        SocialFollow.objects.create(follower=self.stranger, following=self.author, status=SocialFollow.ACCEPTED)
+        visible = self.stranger_client.get(url)
+        self.assertEqual(visible.status_code, 200)
+        self.assertEqual(visible.data["address"], "G" + "A" * 55)
+
+        from apps.chat.models import BlockedUser
+        BlockedUser.objects.create(blocked_by=self.stranger, blocked_user=self.author)
+        blocked = self.stranger_client.get(url)
+        self.assertEqual(blocked.status_code, 404)
+
     def test_feed_orders_newest_post_first_with_stable_ties(self):
         now = timezone.now()
         older = Post.objects.create(author=self.author, text="Older")
