@@ -46,6 +46,26 @@ function hasPendingGoogleWalletSetup() {
   catch { return false; }
 }
 
+function pendingAutoLinkKey(ownerId) {
+  return `satoshicore:wallet-auto-link:v1:${encodeURIComponent(String(ownerId || ""))}`;
+}
+
+function readPendingAutoLink(ownerId) {
+  try {
+    const value = window.localStorage.getItem(pendingAutoLinkKey(ownerId)) || "";
+    return ADDRESS_RE.test(value) ? value : "";
+  } catch { return ""; }
+}
+
+function savePendingAutoLink(ownerId, address) {
+  if (!ownerId || !ADDRESS_RE.test(address || "")) return;
+  try { window.localStorage.setItem(pendingAutoLinkKey(ownerId), address); } catch { /* Best-effort retry marker; wallet remains local. */ }
+}
+
+function clearPendingAutoLink(ownerId) {
+  try { window.localStorage.removeItem(pendingAutoLinkKey(ownerId)); } catch { /* No secret is stored in this marker. */ }
+}
+
 /**
  * NSATChat's first-party wallet surface. This is a new Messenger feature, not
  * an embedded route from wallet.satoshicore.org. Signing stays in this
@@ -95,16 +115,28 @@ export default function WalletPanel({ launch = null }) {
   const [selectedActivity, setSelectedActivity] = useState(null);
   const [activityStatus, setActivityStatus] = useState(null);
   const signingSecretRef = useRef("");
+  const ownerIdRef = useRef(ownerId);
+  const componentMountedRef = useRef(true);
+  useEffect(() => { ownerIdRef.current = ownerId; }, [ownerId]);
   const postedReceiptHashesRef = useRef(new Set());
   const walletUnlockRef = useRef(null);
+  const autoLinkAttemptRef = useRef("");
+  const autoLinkInFlightRef = useRef(false);
+  const [autoLinkRetry, setAutoLinkRetry] = useState(0);
 
   const provisionGoogleWallet = useCallback(async () => {
+    const belongsToActiveOwner = () => componentMountedRef.current && ownerIdRef.current === ownerId;
     const generated = generateWalletKeypair();
+    autoLinkInFlightRef.current = true;
     setAutoWalletSetup(true);
     setKeyBusy(true);
     setKeyError("");
     try {
       const saved = await saveDeviceEncryptedWallet(generated.secret, { ownerId });
+      if (!belongsToActiveOwner()) {
+        generated.secret = "";
+        return false;
+      }
       signingSecretRef.current = generated.secret;
       setAddress(saved.address);
       initialAddressRef.current = saved.address;
@@ -114,19 +146,58 @@ export default function WalletPanel({ launch = null }) {
       setPendingWallet(null);
       setCloudBackup({ loading: false, available: true, synced: false });
       try { window.localStorage.setItem(addressKey, saved.address); } catch { /* encrypted keystore remains authoritative */ }
+      savePendingAutoLink(ownerId, saved.address);
 
       try {
-        const challengeResponse = await walletApi.linkStart();
+        let challengeResponse;
+        try {
+          challengeResponse = await walletApi.linkStart();
+        } catch {
+          if (!belongsToActiveOwner()) {
+            generated.secret = "";
+            return false;
+          }
+          await new Promise((resolve) => window.setTimeout(resolve, 250));
+          if (!belongsToActiveOwner()) {
+            generated.secret = "";
+            return false;
+          }
+          challengeResponse = await walletApi.linkStart();
+        }
+        if (!belongsToActiveOwner()) {
+          generated.secret = "";
+          return false;
+        }
         const { token, message } = readWalletLinkChallenge(challengeResponse.wallet_url);
         const signature = signWalletLinkChallenge(generated.secret, saved.address, message);
         const linked = await walletApi.linkConfirm(token, saved.address, signature);
+        if (!belongsToActiveOwner()) {
+          generated.secret = "";
+          return false;
+        }
+        if (!linked.connected || linked.address !== saved.address) throw new Error("wallet_link_unconfirmed");
+        clearPendingAutoLink(ownerId);
         setAccountLink({ loading: false, connected: Boolean(linked.connected), address: linked.address || saved.address, error: "" });
       } catch {
+        if (!belongsToActiveOwner()) {
+          generated.secret = "";
+          return false;
+        }
         setAccountLink({ loading: false, connected: false, address: "", error: "Wallet was created on this device but account linking could not finish. Retry from Manage wallet." });
       } finally {
         signingSecretRef.current = "";
         setUnlocked(false);
       }
+      // Google signup provisions and links the wallet automatically. Keep the
+      // seed in component memory only long enough to offer the recovery flow;
+      // the device keystore remains the source of signing authority.
+      setPendingWallet({ address: saved.address, secret: generated.secret });
+      setBackupConfirmed(false);
+      setWalletPassword("");
+      setPasswordConfirm("");
+      setKeyError("");
+      setKeyFlow("backup");
+      setAutoWalletSetup(false);
       return true;
     } catch {
       setPendingWallet(generated);
@@ -134,11 +205,19 @@ export default function WalletPanel({ launch = null }) {
       setKeyError("Automatic device protection is unavailable in this browser. Secure this generated wallet with a recovery password to continue.");
       return false;
     } finally {
+      autoLinkInFlightRef.current = false;
+      setAutoLinkRetry((value) => value + 1);
       setKeyBusy(false);
     }
   }, [addressKey, ownerId]);
 
-  useEffect(() => () => { signingSecretRef.current = ""; }, []);
+  useEffect(() => {
+    componentMountedRef.current = true;
+    return () => {
+      componentMountedRef.current = false;
+      signingSecretRef.current = "";
+    };
+  }, []);
 
   useEffect(() => {
     if (keyFlow === "unlock") walletUnlockRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -161,6 +240,7 @@ export default function WalletPanel({ launch = null }) {
     } catch { /* no automatic first-run hint */ }
     walletApi.linkMe().catch(() => null)
       .then((linkedAccount) => {
+        if (linkedAccount?.connected && linkedAccount.address) clearPendingAutoLink(ownerId);
         if (active) {
           setAccountLink(linkedAccount
             ? { loading: false, connected: Boolean(linkedAccount.connected), address: linkedAccount.address || "", error: "" }
@@ -218,6 +298,47 @@ export default function WalletPanel({ launch = null }) {
       });
     return () => { active = false; };
   }, [addressKey, ownerId, provisionGoogleWallet]);
+
+  useEffect(() => {
+    const retryWhenOnline = () => {
+      autoLinkAttemptRef.current = "";
+      setAutoLinkRetry((value) => value + 1);
+    };
+    window.addEventListener("online", retryWhenOnline);
+    return () => window.removeEventListener("online", retryWhenOnline);
+  }, []);
+
+  useEffect(() => {
+    if (!ownerId || !address || !ownsWallet || accountLink.loading || accountLink.connected || autoLinkInFlightRef.current
+      || readPendingAutoLink(ownerId) !== address) return undefined;
+    const attemptKey = `${ownerId}:${address}`;
+    if (autoLinkAttemptRef.current === attemptKey) return undefined;
+    autoLinkAttemptRef.current = attemptKey;
+    let active = true;
+    setLinkBusy(true);
+    void (async () => {
+      let secret = signingSecretRef.current;
+      if (!secret) {
+        const restored = await unlockEncryptedWallet("", { ownerId, expectedAddress: address });
+        secret = restored.secret;
+      }
+      if (!active || ownerIdRef.current !== ownerId) return;
+      const challengeResponse = await walletApi.linkStart();
+      if (!active || ownerIdRef.current !== ownerId) return;
+      const { token, message } = readWalletLinkChallenge(challengeResponse.wallet_url);
+      const signature = signWalletLinkChallenge(secret, address, message);
+      const linked = await walletApi.linkConfirm(token, address, signature);
+      if (!active || ownerIdRef.current !== ownerId) return;
+      if (!linked.connected || linked.address !== address) throw new Error("wallet_link_unconfirmed");
+      clearPendingAutoLink(ownerId);
+      setAccountLink({ loading: false, connected: true, address, error: "" });
+    })().catch(() => {
+      if (active && ownerIdRef.current === ownerId) setAccountLink((current) => ({ ...current, error: "Automatic linking will retry when the connection returns." }));
+    }).finally(() => {
+      if (active && ownerIdRef.current === ownerId) setLinkBusy(false);
+    });
+    return () => { active = false; };
+  }, [accountLink.connected, accountLink.loading, address, autoLinkRetry, ownsWallet, ownerId]);
 
   useEffect(() => {
     let active = true;
@@ -501,6 +622,8 @@ export default function WalletPanel({ launch = null }) {
       const { token, message } = readWalletLinkChallenge(challengeResponse.wallet_url);
       const signature = signWalletLinkChallenge(signingSecretRef.current, address, message);
       const result = await walletApi.linkConfirm(token, address, signature);
+      if (!result.connected || result.address !== address) throw new Error("wallet_link_unconfirmed");
+      clearPendingAutoLink(ownerId);
       setAccountLink({ loading: false, connected: Boolean(result.connected), address: result.address || address, error: "" });
       if (cloudBackup.available && !cloudBackup.synced) {
         const record = readEncryptedWalletRecord({ ownerId });
@@ -531,6 +654,7 @@ export default function WalletPanel({ launch = null }) {
     setLinkBusy(true);
     try {
       const result = await walletApi.unlink();
+      clearPendingAutoLink(ownerId);
       setAccountLink({ loading: false, connected: Boolean(result.connected), address: result.address || "", error: "" });
       setConfirmUnlink(false);
       toast.success("NSAT wallet disconnected from your SatoshiCore account.");
@@ -784,7 +908,9 @@ export default function WalletPanel({ launch = null }) {
       <div className="wallet-native__body">
         {keyFlow === "backup" && pendingWallet ? <form className="wallet-native__key-form" onSubmit={submitRecoveryBackup}>
           <h2>Back up your wallet</h2>
-          <p>Your wallet is already created and linked. Save this recovery key to restore it on another device. The Google backup is encrypted with the password you choose below.</p>
+          <p>{accountLink.connected
+            ? "Your wallet is created and linked. Save this recovery key to restore it on another device. The Google backup is encrypted with the password you choose below."
+            : "Your wallet is created on this device. Its account link is not confirmed yet. Save this recovery key to restore it on another device; the Google backup is encrypted with the password you choose below."}</p>
           <code className="wallet-native__recovery-key">{pendingWallet.secret}</code>
           <label className="wallet-native__check"><input type="checkbox" checked={backupConfirmed} onChange={(event) => setBackupConfirmed(event.target.checked)} /> I saved this recovery key somewhere safe.</label>
           <label>Wallet recovery password<input type="password" autoComplete="new-password" minLength={10} value={walletPassword} onChange={(event) => setWalletPassword(event.target.value)} placeholder="At least 10 characters" required /></label>
