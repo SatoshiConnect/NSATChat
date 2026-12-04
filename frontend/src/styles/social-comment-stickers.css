@@ -72,3 +72,24 @@
   color: var(--muted);
 }
 .social-comment-sticker { display: block; width: 76px; height: 76px; object-fit: contain; }
+
+.social-reward-backdrop { position: fixed; inset: 0; z-index: 120; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgb(10 18 24 / 54%); }
+.social-reward-dialog { display: grid; gap: 14px; width: min(520px, 100%); max-height: min(82dvh, 720px); overflow: auto; padding: 18px; border: 1px solid var(--divider); border-radius: 18px; background: var(--panel-bg); color: var(--text); box-shadow: 0 18px 60px rgb(0 0 0 / 28%); }
+.social-reward-dialog > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.social-reward-dialog > header > div { display: grid; gap: 4px; }
+.social-reward-dialog > header strong { color: var(--text-strong); font-size: var(--fs-lg); }
+.social-reward-dialog > header span, .social-reward-footnote { color: var(--muted); font-size: var(--fs-sm); line-height: 1.45; }
+.social-reward-dialog > header button { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--divider); border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; }
+.social-reward-list { display: grid; gap: 8px; }
+.social-reward-item { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 10px; border: 1px solid var(--divider); border-radius: 12px; background: var(--panel-raised); color: inherit; text-align: left; cursor: pointer; }
+.social-reward-item:disabled { opacity: .65; cursor: progress; }
+.social-reward-item > img { flex: 0 0 48px; width: 48px; height: 48px; border-radius: 8px; object-fit: cover; background: var(--input-bg); }
+.social-reward-item > span:nth-child(2) { display: grid; flex: 1 1 auto; gap: 3px; min-width: 0; }
+.social-reward-item strong { overflow: hidden; color: var(--text-strong); text-overflow: ellipsis; white-space: nowrap; }
+.social-reward-item small { color: var(--muted); }
+.social-reward-send { color: var(--accent); font-weight: 700; }
+.social-reward-empty { display: grid; min-height: 96px; place-items: center; color: var(--muted); }
+.social-reward-error { margin: 0; color: var(--danger); font-size: var(--fs-sm); }
+.social-reward-error button { padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+.social-reward-footnote { margin: 0; }
+@media (max-width: 600px) { .social-reward-backdrop { align-items: end; padding: 0; } .social-reward-dialog { width: 100%; max-height: 82dvh; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); border-radius: 18px 18px 0 0; } }

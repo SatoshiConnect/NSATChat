@@ -2,7 +2,7 @@
  * Tiny Vite plugin (no dependencies) that writes dist/sw.js from pwa/sw.js
  * on `vite build`, filling in:
  *   - a version derived from the build output (new deploy => new cache), and
- *   - the precache list (index.html, offline page, icons, every built file).
+ *   - the precache list (app shell, icons, and the core chat route).
  * It does nothing in `vite` dev, so development never runs a service worker.
  */
 import { createHash } from "node:crypto";
@@ -22,6 +22,42 @@ const PUBLIC_SHELL = [
   "/apple-touch-icon.png",
 ];
 
+// Keep the app shell and saved recent conversations usable after an update.
+// Other panels are cached when first opened by the service worker's runtime
+// asset handler, instead of delaying every install for features not yet used.
+const OFFLINE_CORE_CHUNKS = ["HomePanel", "ChatListPanel", "MobileChatsPanel", "Conversation"];
+
+export function selectPrecacheFiles(bundle) {
+  const chunks = Object.values(bundle).filter((item) => item.type === "chunk");
+  const chunksByFile = new Map(chunks.map((chunk) => [chunk.fileName, chunk]));
+  const chunksByName = new Map(chunks.map((chunk) => [chunk.name, chunk]));
+  const files = new Set(PUBLIC_SHELL);
+  const visited = new Set();
+
+  function includeChunk(chunk) {
+    if (!chunk || visited.has(chunk.fileName)) return;
+    visited.add(chunk.fileName);
+    files.add(`/${chunk.fileName}`);
+    for (const css of chunk.viteMetadata?.importedCss || []) files.add(`/${css}`);
+    for (const imported of chunk.imports || []) {
+      const dependency = chunksByFile.get(imported);
+      if (dependency) includeChunk(dependency);
+    }
+  }
+
+  const entry = chunks.find((chunk) => chunk.isEntry);
+  if (!entry) throw new Error("Unable to build the offline app shell: Vite entry chunk is missing.");
+  includeChunk(entry);
+
+  for (const name of OFFLINE_CORE_CHUNKS) {
+    const chunk = chunksByName.get(name);
+    if (!chunk) throw new Error(`Unable to build the offline app shell: ${name} chunk is missing.`);
+    includeChunk(chunk);
+  }
+
+  return [...files].sort();
+}
+
 export default function mhtalkServiceWorker() {
   let outDir = "dist";
   return {
@@ -31,10 +67,7 @@ export default function mhtalkServiceWorker() {
       outDir = resolve(config.root, config.build.outDir);
     },
     writeBundle(_options, bundle) {
-      const built = Object.keys(bundle)
-        .filter((file) => !file.endsWith(".map") && file !== "index.html")
-        .map((file) => `/${file}`);
-      const precache = [...new Set([...PUBLIC_SHELL, ...built])].sort();
+      const precache = selectPrecacheFiles(bundle);
       const template = readFileSync(resolve(here, "sw.js"), "utf8");
       const indexHtml = readFileSync(resolve(outDir, "index.html"), "utf8");
       const hash = createHash("sha256").update(template).update(indexHtml).update(precache.join("\n"));

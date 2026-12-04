@@ -7,17 +7,6 @@ import { consumeLaunchRoom } from "../../services/pwa";
 import { loadMessages, loadStatus, markRoomRead, setActiveRoom } from "../../store/actions";
 import { getState, useStore } from "../../store/store";
 import NavRail from "../navigation/NavRail";
-import ChatListPanel from "../chat-list/ChatListPanel";
-import OpenChatPanel from "../chat-list/OpenChatPanel";
-import HomePanel from "./HomePanel";
-import MobileChatsPanel from "./MobileChatsPanel";
-import ArchivedPanel from "../chat-list/ArchivedPanel";
-import NewChatPanel from "../chat-list/NewChatPanel";
-import NewContactPanel from "../chat-list/NewContactPanel";
-import NewGroupPanel from "../chat-list/NewGroupPanel";
-import OpenCommunityCreatePanel from "../chat-list/OpenCommunityCreatePanel";
-import Conversation from "../conversation/Conversation";
-import SearchMessages from "../info/SearchMessages";
 import { CallProvider } from "../calls/CallManager";
 import { AppContext } from "./AppContext";
 import IntroPane from "./IntroPane";
@@ -25,7 +14,19 @@ import ProfileOverlays from "../status/ProfileOverlays";
 import ShareReceiver from "../common/ShareReceiver";
 import { Spinner } from "../common/ui";
 
-// Less-used screens load on demand to keep the first download small.
+// Load feature panels only when their section is opened. This keeps Today,
+// Home, and login-to-app startup from downloading every chat surface at once.
+const ChatListPanel = lazy(() => import("../chat-list/ChatListPanel"));
+const OpenChatPanel = lazy(() => import("../chat-list/OpenChatPanel"));
+const HomePanel = lazy(() => import("./HomePanel"));
+const MobileChatsPanel = lazy(() => import("./MobileChatsPanel"));
+const ArchivedPanel = lazy(() => import("../chat-list/ArchivedPanel"));
+const NewChatPanel = lazy(() => import("../chat-list/NewChatPanel"));
+const NewContactPanel = lazy(() => import("../chat-list/NewContactPanel"));
+const NewGroupPanel = lazy(() => import("../chat-list/NewGroupPanel"));
+const OpenCommunityCreatePanel = lazy(() => import("../chat-list/OpenCommunityCreatePanel"));
+const Conversation = lazy(() => import("../conversation/Conversation"));
+const SearchMessages = lazy(() => import("../info/SearchMessages"));
 const StatusPanel = lazy(() => import("../status/StatusPanel"));
 const StatusMain = lazy(() => import("../status/StatusMain"));
 const TodayNewsPanel = lazy(() => import("./TodayNewsPanel"));
@@ -99,13 +100,53 @@ const DRAWERS = {
   media: SharedMedia,
 };
 
+function initialSectionFromLocation() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const legacySection = params.get("legacy_section");
+    const legacySections = {
+      home: "home",
+      chats: "chats",
+      openchat: "openChat",
+      today: "today",
+      social: "status",
+      wallet: "wallet",
+      marketplace: "marketplace",
+      friends: "contacts",
+      "add-friends": "chats",
+      ai: "ai",
+    };
+    if (legacySection && legacySections[legacySection]) return legacySections[legacySection];
+
+    const pathSections = {
+      "/app": "chats",
+      "/legacy-archive": "chats",
+      "/app/home": "home",
+      "/app/openchat": "openChat",
+      "/app/today": "today",
+      "/app/social": "status",
+      "/app/wallet": "wallet",
+      "/app/marketplace": "marketplace",
+      "/app/friends": "contacts",
+    };
+    const path = window.location.pathname.replace(/\/+$/, "") || "/";
+    const routeSection = pathSections[path];
+    if (routeSection) return routeSection;
+
+    return window.sessionStorage.getItem("satoshicore:wallet-first-login") === "1"
+      || window.sessionStorage.getItem("satoshicore:wallet-google-recovery") === "1" ? "wallet" : "home";
+  } catch {
+    return "home";
+  }
+}
+
 export default function MainLayout({ onLogout }) {
-  const [section, setSectionState] = useState("home");
+  const [section, setSectionState] = useState(initialSectionFromLocation);
   const [stack, setStack] = useState([]);
   const [drawer, setDrawer] = useState(null);
   const [mediaOpen, setMediaOpen] = useState(false);
   const [walletLaunch, setWalletLaunch] = useState(null);
-  const [walletPanelMounted, setWalletPanelMounted] = useState(false);
+  const [walletPanelMounted, setWalletPanelMounted] = useState(() => section === "wallet");
   const activeRoomId = useStore((state) => state.activeRoomId);
   const activeExists = useStore((state) => Boolean(state.activeRoomId && state.rooms[state.activeRoomId]));
   const totalUnread = useStore((state) => Object.values(state.rooms).filter((room) => !room.isArchived && room.unread > 0).length);
@@ -130,6 +171,24 @@ export default function MainLayout({ onLogout }) {
 
   const setSection = useCallback((next) => {
     if (next === "wallet" && !WALLET_UI_ENABLED) return;
+    const routeSection = {
+      home: "home",
+      chats: "chats",
+      openChat: "openchat",
+      today: "today",
+      status: "social",
+      wallet: "wallet",
+      marketplace: "marketplace",
+      contacts: "friends",
+      ai: "ai",
+    }[next];
+    if (routeSection) {
+      const url = new URL(window.location.href);
+      url.pathname = "/legacy-archive";
+      url.searchParams.delete("from");
+      url.searchParams.set("legacy_section", routeSection);
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    }
     if (next === "wallet") {
       setWalletLaunch(null);
       setWalletPanelMounted(true);
@@ -267,7 +326,7 @@ export default function MainLayout({ onLogout }) {
   let main;
   if (showWallet || showMarketplace) main = (
     <>
-      {retainWalletPanel ? <div hidden={!showWallet} aria-hidden={!showWallet}><WalletPanel launch={showWallet ? walletLaunch : null} /></div> : null}
+      {retainWalletPanel ? <div className="wallet-panel-mount" hidden={!showWallet} aria-hidden={!showWallet}><WalletPanel launch={showWallet ? walletLaunch : null} /></div> : null}
       {showMarketplace ? <MarketplacePanel /> : null}
     </>
   );
@@ -287,12 +346,13 @@ export default function MainLayout({ onLogout }) {
   // Phones show one pane: a panel opened from inside a chat (e.g. "Add to
   // contacts") brings the side pane forward; closing it returns to the chat.
   const panelOnTop = Boolean(top && top.name !== "archived");
-  const mobileShowsMain = compact && (showChat || section === "ai" || section === "aiChat" || section === "today") && !panelOnTop;
+  const mobileShowsMain = compact && (showChat || section === "ai" || section === "aiChat") && !panelOnTop;
+  const mobileShowsToday = compact && section === "today" && !panelOnTop;
 
   return (
     <AppContext.Provider value={app}>
       <CallProvider>
-        <div className={`app ${drawer ? "has-drawer" : ""} ${mobileShowsMain ? "is-mobile-main" : ""} ${showWallet ? "is-wallet-view" : ""} ${showMarketplace ? "is-marketplace-view" : ""}`}>
+        <div className={`app ${drawer ? "has-drawer" : ""} ${mobileShowsMain ? "is-mobile-main" : ""} ${mobileShowsToday ? "is-mobile-today" : ""} ${showWallet ? "is-wallet-view" : ""} ${showMarketplace ? "is-marketplace-view" : ""}`}>
           <NavRail section={section === "aiChat" ? "chats" : section} onChange={setSection} onOpenMedia={openMedia} />
           {!showWallet && !showMarketplace && section !== "today" ? (
             <aside className="sidebar">

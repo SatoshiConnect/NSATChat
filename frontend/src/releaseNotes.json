@@ -1,5 +1,76 @@
 [
   {
+    "version": "1.41.9",
+    "date": "2026-12-04",
+    "title": "Smaller app updates on mobile",
+    "items": [
+      "The app downloads core screens first instead of waiting for every feature screen during an update.",
+      "Home, chat lists and conversations remain available offline; other screens are cached when first opened."
+    ]
+  },
+  {
+    "version": "1.41.8",
+    "date": "2026-12-04",
+    "title": "Recover social videos",
+    "items": [
+      "Retry video playback with a fresh, access-checked media link.",
+      "Download the original video when playback is unavailable."
+    ]
+  },
+  {
+    "version": "1.41.7",
+    "date": "2026-12-04",
+    "title": "More reliable app updates",
+    "items": [
+      "If an update takes too long, the update button becomes available again with a retry message.",
+      "The update screen now identifies this release separately from version 1.41.6."
+    ]
+  },
+  {
+    "version": "1.41.6",
+    "date": "2026-11-27",
+    "title": "Recover your wallet with Google",
+    "items": [
+      "New Google accounts start wallet setup automatically.",
+      "An encrypted backup lets you restore the wallet after signing in on another device."
+    ]
+  },
+  {
+    "version": "1.41.5",
+    "date": "2026-11-26",
+    "title": "Browse Marketplace with less scrolling",
+    "items": [
+      "A smaller introduction and wallet strip bring listings closer to the top on phones.",
+      "Marketplace items use compact cards with the price and buy action visible sooner."
+    ]
+  },
+  {
+    "version": "1.41.4",
+    "date": "2026-11-26",
+    "title": "Easy return from Activity",
+    "items": [
+      "Return directly to Wallet overview from the transaction list."
+    ]
+  },
+  {
+    "version": "1.41.3",
+    "date": "2026-11-26",
+    "title": "See transaction status in Wallet",
+    "items": [
+      "Tap any activity item to check its NSAT Mainnet status in an in-app details window.",
+      "Review the transaction hash, amount, address, ledger and result without leaving your chat app."
+    ]
+  },
+  {
+    "version": "1.41.2",
+    "date": "2026-11-26",
+    "title": "A more compact wallet",
+    "items": [
+      "Wallet connection details now stay out of the way until you open Manage.",
+      "Long NSAT balances fit on one line, and wallet actions take less screen space."
+    ]
+  },
+  {
     "version": "1.41.1",
     "date": "2026-11-25",
     "title": "Restore grouped mobile navigation",

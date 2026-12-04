@@ -3,7 +3,8 @@ import { ArrowLeft, Check, Copy, RefreshCw, ShieldCheck } from "lucide-react";
 import { errorMessage } from "../../api/client";
 import { marketplaceApi } from "../../api/endpoints";
 import { toast } from "../../services/toast";
-import { unlockEncryptedWallet } from "./keystore";
+import { readKeystoreMeta, unlockEncryptedWallet } from "./keystore";
+import { useStore } from "../../store/store";
 import { walletApi } from "./api";
 import { NSAT_BASE_FEE_POLICY, buildSignedPayment, paymentPreflight } from "./transaction";
 import { formatNsat, transferRequirement, transferShortfall } from "./checkoutMath";
@@ -27,6 +28,7 @@ function amountLabel(value) {
  * and access is shown only after the indexer confirms the payment.
  */
 export default function MarketplaceCheckout({ orderId, onDone }) {
+  const ownerId = useStore((state) => state.me?.id);
   const [order, setOrder] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -105,7 +107,7 @@ export default function MarketplaceCheckout({ orderId, onDone }) {
     event.preventDefault();
     setError("");
     try {
-      const wallet = await unlockEncryptedWallet(password);
+      const wallet = await unlockEncryptedWallet(password, { ownerId });
       if (wallet.address !== order?.buyer_address) throw new Error("wallet_address_mismatch");
       secretRef.current = wallet.secret;
       setPassword("");
@@ -358,9 +360,11 @@ export default function MarketplaceCheckout({ orderId, onDone }) {
                 <p className="wallet-checkout__hint" role="status">A signed payment is on the NSAT network. It will not be submitted again; we are checking for ledger confirmation.</p>
               ) : null}
               {readinessState === "ready" && !busy && unsignedPending.length ? <>
-                <label>Wallet password
-                  <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Unlock to sign" autoComplete="current-password" />
-                </label>
+                {readKeystoreMeta({ ownerId })?.deviceProtected
+                  ? <p className="wallet-checkout__hint">Your device-protected wallet will unlock locally after you confirm this payment.</p>
+                  : <label>Wallet password
+                    <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Unlock to sign" autoComplete="current-password" />
+                  </label>}
                 <p className="wallet-checkout__hint"><ShieldCheck size={16} /> Signed on this device. NSATChat never sends your key.</p>
                 <p className="wallet-checkout__disclosure">
                   Payment is final: NSAT transfers cannot be reversed or refunded by NSATChat. A {NETWORK_FEE_NSAT} NSAT

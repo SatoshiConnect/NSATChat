@@ -37,6 +37,7 @@ FEEDS = (
     {"url": "https://www.nasa.gov/news-release/feed/", "label": "NASA", "category": "science", "category_label": "Science", "region": "world", "global_source": True},
     {"url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC16niRr50-MSBwiO3YDb3RA", "label": "BBC News Video", "category": "world", "category_label": "World video", "region": "world", "global_source": True, "media_type": "VIDEO"},
     {"url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCLA_DiR1FfKNvjuUpBHmylQ", "label": "NASA Video", "category": "science", "category_label": "Science video", "region": "world", "global_source": True, "media_type": "VIDEO"},
+    {"url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC5TOFhyb_LxL2VG_Zenhpzw", "label": "Thai PBS Video", "category": "thailand", "category_label": "Thailand video", "region": "thailand", "media_type": "VIDEO"},
     {"url": "https://feeds.bbci.co.uk/news/health/rss.xml", "label": "BBC News Health", "category": "health", "category_label": "Health", "region": "world", "global_source": True},
     {"url": "https://www.who.int/rss-feeds/news-english.xml", "label": "World Health Organization", "category": "health", "category_label": "Health", "region": "world", "global_source": True},
     {"url": "https://feeds.bbci.co.uk/sport/rss.xml", "label": "BBC Sport", "category": "sports", "category_label": "Sports", "region": "world", "global_source": True},

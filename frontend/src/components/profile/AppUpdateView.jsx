@@ -26,9 +26,22 @@ function ReleaseCard({ release, highlight = false }) {
 export default function AppUpdateView({ onBack }) {
   const update = useAppUpdate();
   const [busy, setBusy] = useState(false);
+  const [retryMessage, setRetryMessage] = useState("");
   useEffect(() => {
     checkForUpdate();
   }, []);
+  useEffect(() => {
+    if (!busy) return undefined;
+    // A successful service-worker update reloads this page. If it cannot take
+    // control (for example, because the browser declined the worker), release
+    // the button so the user is not left with a permanent “Updating…” state.
+    const timer = window.setTimeout(() => {
+      setBusy(false);
+      setRetryMessage("The update is taking longer than expected. You can try again.");
+      checkForUpdate();
+    }, 20000);
+    return () => window.clearTimeout(timer);
+  }, [busy]);
   // Releases newer than this app = what changes after updating.
   const releases = update.releases?.length ? update.releases : RELEASES;
   const index = releases.findIndex((release) => release.version === APP_VERSION);
@@ -51,14 +64,21 @@ export default function AppUpdateView({ onBack }) {
               type="button"
               className="btn btn--primary app-update__btn"
               disabled={busy}
-              onClick={() => {
+              onClick={async () => {
+                setRetryMessage("");
                 setBusy(true);
-                applyUpdate();
+                try {
+                  await applyUpdate();
+                } catch {
+                  setBusy(false);
+                  setRetryMessage("The update could not be applied. Please try again.");
+                }
               }}
             >
               {busy ? <Spinner size={18} /> : <RefreshCw size={18} />} {busy ? "Updating…" : "Update now"}
             </button>
             <small>Takes a few seconds. Your chats, messages and login stay the same.</small>
+            {retryMessage ? <small role="status">{retryMessage}</small> : null}
           </div>
         ) : (
           <div className="app-update__hero">

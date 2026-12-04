@@ -1340,6 +1340,8 @@ class ChatRoomSerializer(serializers.ModelSerializer):
     is_muted = serializers.SerializerMethodField()
     muted_until = serializers.SerializerMethodField()
     unread_mention = serializers.SerializerMethodField()
+    is_open_community = serializers.SerializerMethodField()
+    open_community_id = serializers.SerializerMethodField()
 
     class Meta:
         model = ChatRoom
@@ -1367,6 +1369,8 @@ class ChatRoomSerializer(serializers.ModelSerializer):
             "muted_until",
             "disappearing_seconds",
             "unread_mention",
+            "is_open_community",
+            "open_community_id",
             "created_at",
             "updated_at",
         )
@@ -1384,6 +1388,17 @@ class ChatRoomSerializer(serializers.ModelSerializer):
         if not request or not request.user.is_authenticated:
             return None
         return request.user
+
+    def get_is_open_community(self, obj):
+        if "open_community" in obj._state.fields_cache:
+            return obj._state.fields_cache["open_community"] is not None
+        return OpenCommunity.objects.filter(room_id=obj.pk).exists()
+
+    def get_open_community_id(self, obj):
+        if "open_community" in obj._state.fields_cache:
+            community = obj._state.fields_cache["open_community"]
+            return community.pk if community is not None else None
+        return OpenCommunity.objects.filter(room_id=obj.pk).values_list("pk", flat=True).first()
 
     def _membership(self, obj):
         user = self._request_user()

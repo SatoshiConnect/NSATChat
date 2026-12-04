@@ -29,7 +29,7 @@ from rest_framework.views import APIView
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from .models import WalletLink, WalletLinkChallenge
+from .models import WalletBackup, WalletLink, WalletLinkChallenge
 
 
 GATEWAY = "https://gateway.satoshicore.org"
@@ -182,6 +182,83 @@ class WalletLinkMeAPIView(APIView):
         WalletLink.objects.filter(user=request.user).delete()
         return Response({"connected": False, "address": ""})
 
+
+class WalletBackupAPIView(APIView):
+    """Store only an encrypted wallet keystore for Google-authenticated users."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_scope = "wallet_read"
+
+    def get(self, request):
+        if not getattr(request.user, "google_sub", None):
+            response = Response({"available": False, "reason": "google_required"})
+            response["Cache-Control"] = "no-store"
+            return response
+        backup = WalletBackup.objects.filter(user=request.user).first()
+        if not backup:
+            response = Response({"available": True, "backup": None})
+        else:
+            response = Response({"available": True, "backup": self._record(backup)})
+        response["Cache-Control"] = "no-store"
+        return response
+
+    def put(self, request):
+        if not getattr(request.user, "google_sub", None):
+            return Response({"code": "google_account_required"}, status=status.HTTP_403_FORBIDDEN)
+        data = request.data
+        if not isinstance(data, dict):
+            return Response({"code": "invalid_wallet_backup"}, status=status.HTTP_400_BAD_REQUEST)
+        address = str(data.get("address", ""))
+        salt = data.get("salt", "")
+        iv = data.get("iv", "")
+        ciphertext = data.get("ciphertext", "")
+        valid_b64 = lambda value: isinstance(value, str) and len(value) <= 2048 and bool(re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", value))
+        try:
+            salt_bytes = base64.b64decode(salt, validate=True)
+            iv_bytes = base64.b64decode(iv, validate=True)
+            ciphertext_bytes = base64.b64decode(ciphertext, validate=True)
+        except (ValueError, binascii.Error, TypeError):
+            return Response({"code": "invalid_wallet_backup"}, status=status.HTTP_400_BAD_REQUEST)
+        if (not ADDRESS_RE.fullmatch(address) or not _decode_wallet_public_key(address)
+                or type(data.get("version")) is not int or data.get("version") != 1
+                or data.get("kdf") != "PBKDF2-SHA256"
+                or type(data.get("iterations")) is not int or data.get("iterations") != 600000
+                or data.get("cipher") != "AES-256-GCM"
+                or not valid_b64(salt) or len(salt_bytes) != 16
+                or not valid_b64(iv) or len(iv_bytes) != 12
+                or not valid_b64(ciphertext) or not 16 <= len(ciphertext_bytes) <= 512):
+            return Response({"code": "invalid_wallet_backup"}, status=status.HTTP_400_BAD_REQUEST)
+        linked = WalletLink.objects.filter(user=request.user).first()
+        if linked and linked.address != address:
+            return Response({"code": "wallet_address_mismatch"}, status=status.HTTP_409_CONFLICT)
+        backup, _ = WalletBackup.objects.update_or_create(
+            user=request.user,
+            defaults={
+                "address": address,
+                "kdf": data["kdf"],
+                "iterations": data["iterations"],
+                "cipher": data["cipher"],
+                "salt": salt,
+                "iv": iv,
+                "ciphertext": ciphertext,
+            },
+        )
+        response = Response({"saved": True, "address": backup.address})
+        response["Cache-Control"] = "no-store"
+        return response
+
+    @staticmethod
+    def _record(backup):
+        return {
+            "version": 1,
+            "address": backup.address,
+            "kdf": backup.kdf,
+            "iterations": backup.iterations,
+            "cipher": backup.cipher,
+            "salt": backup.salt,
+            "iv": backup.iv,
+            "ciphertext": backup.ciphertext,
+        }
 
 class WalletChatRecipientAPIView(APIView):
     """Expose a verified peer wallet only inside their active private chat."""

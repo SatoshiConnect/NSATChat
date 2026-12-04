@@ -127,6 +127,8 @@ class GiftEvent(models.Model):
     # The paid order behind a real gift. Simulation gifts have none, and a
     # deleted order must not erase the record that the gift was sent.
     order = models.OneToOneField("MarketplaceOrder", on_delete=models.SET_NULL, null=True, blank=True, related_name="gift_event")
+    # Kept as an ID to avoid a marketplace -> social foreign-key dependency.
+    social_post_id = models.PositiveBigIntegerField(null=True, blank=True, db_index=True)
     simulation_only = models.BooleanField(default=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -246,6 +248,9 @@ class MarketplaceOrder(models.Model):
         blank=True,
         related_name="marketplace_gift_orders",
     )
+    # A post reward is fulfilled as a normal paid gift, associated with the
+    # post that prompted it. A plain ID avoids a cross-app FK cycle.
+    gift_post_id = models.PositiveBigIntegerField(null=True, blank=True, db_index=True)
 
     class Meta:
         db_table = "marketplace_orders"

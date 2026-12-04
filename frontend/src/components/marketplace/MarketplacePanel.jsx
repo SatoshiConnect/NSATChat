@@ -267,9 +267,9 @@ export default function MarketplacePanel() {
 
         <div className={`marketplace__wallet-status is-${walletStatus.state}`} role="status" aria-live="polite">
           <div>
-            <strong>{walletStatus.state === "checking" ? "Checking your wallet…" : walletStatus.state === "linked" ? "Wallet linked to your account" : walletStatus.state === "unlinked" ? "Connect a wallet to trade" : "Wallet status unavailable"}</strong>
+            <strong>{walletStatus.state === "checking" ? "Checking your wallet…" : walletStatus.state === "linked" ? "Wallet linked" : walletStatus.state === "unlinked" ? "Connect a wallet to trade" : "Wallet status unavailable"}</strong>
             <span>{walletStatus.state === "linked"
-              ? `${walletStatus.address.slice(0, 8)}…${walletStatus.address.slice(-6)}${walletStatus.balance === undefined ? " · checking balance…" : walletStatus.balance === null ? " · balance unavailable" : ` · ${BigInt(walletStatus.balance).toLocaleString("en-US")} NSAT`} · review the total and network fee before signing`
+              ? walletStatus.balance === undefined ? "Checking NSAT balance…" : walletStatus.balance === null ? "NSAT balance unavailable" : `${BigInt(walletStatus.balance).toLocaleString("en-US")} NSAT · Mainnet`
               : walletStatus.state === "unlinked"
                 ? "Link your wallet once to buy items and receive creator payments."
                 : walletStatus.state === "unavailable"
@@ -279,7 +279,7 @@ export default function MarketplacePanel() {
           {walletStatus.state === "unlinked"
             ? <button type="button" onClick={() => app.openWallet()}>Connect wallet</button>
             : walletStatus.state === "linked"
-              ? <button type="button" onClick={() => app.openWallet()}>Manage wallet</button>
+              ? <button type="button" onClick={() => app.openWallet()}>Manage</button>
               : null}
         </div>
 
@@ -296,15 +296,15 @@ export default function MarketplacePanel() {
         </div> : null}
 
         <div className="marketplace__tabs" role="tablist" aria-label="Marketplace sections">
-          <button type="button" className={tab === "catalog" ? "is-active" : ""} onClick={() => setTab("catalog")}><Store size={17} /> Explore</button>
-          <button type="button" className={tab === "creators" ? "is-active" : ""} onClick={() => setTab("creators")}><Sparkles size={17} /> Creators</button>
-          <button type="button" className={tab === "library" ? "is-active" : ""} onClick={() => setTab("library")}><Library size={17} /> My library ({library.length})</button>
-          <button type="button" className={tab === "creator" ? "is-active" : ""} onClick={() => setTab("creator")}><Upload size={17} /> Creator studio</button>
+          <button type="button" role="tab" aria-selected={tab === "catalog"} className={tab === "catalog" ? "is-active" : ""} onClick={() => setTab("catalog")}><Store size={17} /> Explore</button>
+          <button type="button" role="tab" aria-selected={tab === "creators"} className={tab === "creators" ? "is-active" : ""} onClick={() => setTab("creators")}><Sparkles size={17} /> Creators</button>
+          <button type="button" role="tab" aria-selected={tab === "library"} className={tab === "library" ? "is-active" : ""} onClick={() => setTab("library")}><Library size={17} /> My library ({library.length})</button>
+          <button type="button" role="tab" aria-selected={tab === "creator"} className={tab === "creator" ? "is-active" : ""} onClick={() => setTab("creator")}><Upload size={17} /> Creator studio</button>
         </div>
 
         {tab === "catalog" ? <>
           <label className="marketplace__search"><Search size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search items" aria-label="Search marketplace items" /></label>
-          <div className="marketplace__categories">{CATEGORIES.map((value) => <button type="button" key={value} className={kind === value ? "is-active" : ""} onClick={() => setKind(value)}>{LABELS[value]}</button>)}</div>
+          <div className="marketplace__categories" aria-label="Filter items by category">{CATEGORIES.map((value) => <button type="button" key={value} aria-pressed={kind === value} className={kind === value ? "is-active" : ""} onClick={() => setKind(value)}>{LABELS[value]}</button>)}</div>
           {busy ? <div className="marketplace__loading"><Spinner /></div> : rows.length ? <div className="marketplace__grid">{rows.map((item) => (
             <article className="market-item" key={item.id}>
               {item.preview ? <img src={item.preview} alt="" className="market-item__preview" /> : <div className={`market-item__preview market-item__placeholder kind-${item.kind}`}>{item.kind === "gift" ? <Gift /> : <Sparkles />}</div>}

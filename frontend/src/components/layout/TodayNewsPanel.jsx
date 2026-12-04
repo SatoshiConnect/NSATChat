@@ -1,4 +1,4 @@
-import { ArrowRight, BookOpen, BriefcaseBusiness, Cpu, FlaskConical, Globe, HeartPulse, MapPin, Newspaper, Palette, RefreshCw, Search, TrendingUp, Trophy, X } from "lucide-react";
+import { ArrowRight, BookOpen, BriefcaseBusiness, Cpu, FlaskConical, Globe, HeartPulse, MapPin, Newspaper, Palette, Play, RefreshCw, Search, TrendingUp, Trophy, Video, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { newsApi } from "../../api/endpoints";
@@ -23,6 +23,28 @@ const formatNewsTime = (value) => {
   return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" }).format(date);
 };
 
+const getVideoId = (item) => {
+  const explicitId = String(item?.video_id || "");
+  if (/^[A-Za-z0-9_-]{11}$/.test(explicitId)) return explicitId;
+  for (const raw of [item?.video_url, item?.url]) {
+    try {
+      const url = new URL(raw);
+      if (["youtube.com", "www.youtube.com"].includes(url.hostname)) {
+        const id = url.searchParams.get("v") || "";
+        if (/^[A-Za-z0-9_-]{11}$/.test(id)) return id;
+      }
+      if (url.hostname === "youtu.be") {
+        const id = url.pathname.slice(1);
+        if (/^[A-Za-z0-9_-]{11}$/.test(id)) return id;
+      }
+    } catch { /* Ignore malformed or non-YouTube URLs. */ }
+  }
+  return "";
+};
+
+const hasVideo = (item) => Boolean(getVideoId(item));
+const newsImage = (item) => item?.image_url || (getVideoId(item) ? `https://i.ytimg.com/vi/${getVideoId(item)}/hqdefault.jpg` : "");
+
 const formatNewsDateTime = (value) => {
   if (!value) return "";
   const date = new Date(value);
@@ -40,23 +62,27 @@ export default function TodayNewsPanel() {
   const [category, setCategory] = useState("all");
   const [showMore, setShowMore] = useState(false);
   const [activeStory, setActiveStory] = useState(null);
+  const [unavailableImages, setUnavailableImages] = useState(() => new Set());
   const closeReaderRef = useRef(null);
   const returnFocusRef = useRef(null);
 
   const fetchFeed = useCallback(() => newsApi.today(), []);
   const globalNewsAvailable = feed?.global_available ?? String(feed?.source || "").includes("GDELT");
   const visibleItems = (feed?.items || []).filter((item) => {
+    const hasRealMedia = Boolean(newsImage(item) || hasVideo(item));
+    if (!hasRealMedia || (unavailableImages.has(item.id) && !hasVideo(item))) return false;
     const matchesCategory = category === "all" || item.category === category || item.region === category;
     const needle = query.trim().toLocaleLowerCase();
     const matchesQuery = !needle || `${item.title} ${item.summary || ""}`.toLocaleLowerCase().includes(needle);
     return matchesCategory && matchesQuery;
   });
-  const featuredItem = visibleItems.find((item) => item.image_url) || visibleItems[0];
-  const visualCandidates = visibleItems.filter((item) => item.id !== featuredItem?.id && item.image_url);
+  const featuredItem = visibleItems[0];
+  const visualCandidates = visibleItems.filter((item) => item.id !== featuredItem?.id);
   const diverseVisualItems = visualCandidates.filter((item, index, all) => all.findIndex((candidate) => candidate.category === item.category) === index);
   const visualItems = [...diverseVisualItems, ...visualCandidates]
     .filter((item, index, all) => all.findIndex((candidate) => candidate.id === item.id) === index)
     .slice(0, 4);
+  const visualVideoCount = visualItems.filter(hasVideo).length;
   const visualItemIds = new Set(visualItems.map((item) => item.id));
   const remainingItems = featuredItem ? visibleItems.filter((item) => item.id !== featuredItem.id && !visualItemIds.has(item.id)) : [];
   const storyItems = showMore ? remainingItems : remainingItems.slice(0, 12);
@@ -167,16 +193,16 @@ export default function TodayNewsPanel() {
         {loading && !feed ? <div className="today-news__state" role="status">Loading today’s news…</div> : null}
         {error ? <div className="today-news__state today-news__state--error" role="alert">{error}<button type="button" onClick={load}>Retry</button></div> : null}
         {!loading && !error && visualItems.length >= 2 ? (
-          <section className="today-news__visuals" aria-label="Photo stories">
-            <div className="today-news__visuals-heading"><div><span>IN FOCUS</span><h3>Stories in pictures</h3></div><small>{visualItems.length} photo stories</small></div>
+          <section className="today-news__visuals" aria-label="Photo and video stories">
+            <div className="today-news__visuals-heading"><div><span>IN FOCUS</span><h3>Stories in pictures &amp; video</h3></div><small>{visualVideoCount} {visualVideoCount === 1 ? "video" : "videos"} · {visualItems.length} stories · Updated every 5 min</small></div>
             <div className="today-news__visuals-rail">
               {visualItems.map((item) => (
                 <article className="today-news__visual-card" key={item.id}>
-                  <button type="button" className="today-news__visual-media" onClick={(event) => openStory(item, event)} aria-label={`Read summary in app: ${item.title}`}>
-                    <span className="today-news__image-fallback"><Newspaper size={24} /></span>
-                    <img src={item.image_url} alt="" loading="lazy" decoding="async" referrerPolicy="strict-origin-when-cross-origin" onError={(event) => { event.currentTarget.hidden = true; }} />
+                  <button type="button" className="today-news__visual-media" onClick={(event) => openStory(item, event)} aria-label={`${hasVideo(item) ? "Watch video in app" : "Read story in app"}: ${item.title}`}>
+                    {newsImage(item) ? <img src={newsImage(item)} alt="" loading="lazy" decoding="async" referrerPolicy="strict-origin-when-cross-origin" onError={() => setUnavailableImages((current) => new Set(current).add(item.id))} /> : null}
                     <span className="today-news__visual-shade" />
-                    <span className="today-news__visual-category">{item.category_label}</span>
+                    {hasVideo(item) ? <span className="today-news__visual-play" aria-hidden="true"><Play size={22} fill="currentColor" /></span> : null}
+                    <span className="today-news__visual-category">{hasVideo(item) ? <><Video size={12} /> VIDEO · </> : null}{item.category_label}</span>
                     <strong>{item.title}</strong>
                   </button>
                   <div className="today-news__visual-meta"><span>{item.source}</span><time dateTime={item.published_at}>{formatNewsTime(item.published_at)}</time></div>
@@ -188,11 +214,11 @@ export default function TodayNewsPanel() {
         {!loading && !error && featuredItem ? (
           <>
             <article className="today-news__featured">
-              <button type="button" className={`today-news__featured-media${featuredItem.image_url ? " has-image" : ""}`} onClick={(event) => openStory(featuredItem, event)} aria-label={`Read summary in app: ${featuredItem.title}`}>
-                <span className="today-news__image-fallback"><Newspaper size={30} /></span>
-                {featuredItem.image_url ? <img src={featuredItem.image_url} alt="" fetchPriority="high" decoding="async" referrerPolicy="strict-origin-when-cross-origin" onError={(event) => { event.currentTarget.hidden = true; }} /> : null}
+              <button type="button" className="today-news__featured-media has-image" onClick={(event) => openStory(featuredItem, event)} aria-label={`${hasVideo(featuredItem) ? "Watch video in app" : "Read story in app"}: ${featuredItem.title}`}>
+                {newsImage(featuredItem) ? <img src={newsImage(featuredItem)} alt="" fetchPriority="high" decoding="async" referrerPolicy="strict-origin-when-cross-origin" onError={() => setUnavailableImages((current) => new Set(current).add(featuredItem.id))} /> : null}
                 <span className="today-news__featured-shade" />
-                <span className="today-news__featured-tag">Top story · {featuredItem.category_label}</span>
+                <span className="today-news__featured-tag">{hasVideo(featuredItem) ? "VIDEO · " : "Top story · "}{featuredItem.category_label}</span>
+                {hasVideo(featuredItem) ? <span className="today-news__featured-play" aria-hidden="true"><Play size={26} fill="currentColor" /></span> : null}
                 <span className="today-news__featured-copy">
                   <span>{featuredItem.source} · {formatNewsTime(featuredItem.published_at)}</span>
                   <strong>{featuredItem.title}</strong>
@@ -209,9 +235,8 @@ export default function TodayNewsPanel() {
             <div className="today-news__stories">
               {storyItems.map((item) => (
                 <article className="today-news__story" key={item.id}>
-                  <button type="button" className={`today-news__story-image${item.image_url ? " has-image" : ""}`} onClick={(event) => openStory(item, event)} aria-label={`Read summary in app: ${item.title}`}>
-                    <span className="today-news__image-fallback"><Newspaper size={20} /></span>
-                    {item.image_url ? <img src={item.image_url} alt="" loading="lazy" decoding="async" referrerPolicy="strict-origin-when-cross-origin" onError={(event) => { event.currentTarget.hidden = true; }} /> : null}
+                  <button type="button" className="today-news__story-image has-image" onClick={(event) => openStory(item, event)} aria-label={`${hasVideo(item) ? "Watch video" : "Read summary"} in app: ${item.title}`}>
+                    {newsImage(item) ? <img src={newsImage(item)} alt="" loading="lazy" decoding="async" referrerPolicy="strict-origin-when-cross-origin" onError={() => setUnavailableImages((current) => new Set(current).add(item.id))} /> : null}
                   </button>
                   <div className="today-news__story-body">
                     <div className="today-news__story-meta">
@@ -251,7 +276,9 @@ export default function TodayNewsPanel() {
               <button ref={closeReaderRef} type="button" onClick={() => setActiveStory(null)} aria-label="Close news reader"><X size={21} /></button>
             </header>
             <div className="today-news__reader-scroll">
-              {activeStory.image_url ? <img className="today-news__reader-image" src={activeStory.image_url} alt="" decoding="async" referrerPolicy="strict-origin-when-cross-origin" onError={(event) => { event.currentTarget.hidden = true; }} /> : null}
+              {hasVideo(activeStory) ? (
+                <div className="today-news__reader-video"><iframe src={`https://www.youtube-nocookie.com/embed/${getVideoId(activeStory)}?playsinline=1&rel=0`} title={activeStory.title} loading="lazy" sandbox="allow-scripts allow-same-origin allow-presentation" allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerPolicy="strict-origin-when-cross-origin" allowFullScreen /></div>
+              ) : newsImage(activeStory) ? <img className="today-news__reader-image" src={newsImage(activeStory)} alt="" decoding="async" referrerPolicy="strict-origin-when-cross-origin" onError={(event) => { event.currentTarget.hidden = true; }} /> : null}
               <div className="today-news__reader-body">
                 <div className="today-news__reader-byline"><span>{activeStory.source}</span><time dateTime={activeStory.published_at}>{formatNewsDateTime(activeStory.published_at)}</time></div>
                 <h2 id="today-news-reader-title">{activeStory.title}</h2>
