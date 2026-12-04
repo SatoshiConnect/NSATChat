@@ -39,6 +39,17 @@ class WalletLinkTests(TestCase):
         fragment = parse_qs(urlparse(response.data["wallet_url"]).fragment)
         return fragment["token"][0], fragment["message"][0]
 
+    def test_wallet_site_origin_can_submit_the_signed_one_time_link_proof(self):
+        response = APIClient().options(
+            "/api/wallet/link/confirm/",
+            HTTP_ORIGIN="https://wallet.satoshicore.org",
+            HTTP_ACCESS_CONTROL_REQUEST_METHOD="POST",
+            HTTP_ACCESS_CONTROL_REQUEST_HEADERS="content-type",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Access-Control-Allow-Origin"], "https://wallet.satoshicore.org")
+        self.assertIn("POST", response["Access-Control-Allow-Methods"])
+
     def test_signed_google_signup_wallet_is_bound_to_its_authenticated_account(self):
         token, message = self.challenge()
         signature = base64.urlsafe_b64encode(self.private_key.sign(message.encode("utf-8"))).decode("ascii").rstrip("=")

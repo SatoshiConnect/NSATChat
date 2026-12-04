@@ -313,7 +313,7 @@ CACHES = {
 # Separate frontend domain (e.g. Cloudflare Pages / Vercel) -> list it here.
 CORS_ALLOWED_ORIGINS = config(
     "CORS_ALLOWED_ORIGINS",
-    default="http://localhost:5173,http://127.0.0.1:5173",
+    default="http://localhost:5173,http://127.0.0.1:5173,https://wallet.satoshicore.org",
     cast=lambda v: [origin.strip() for origin in v.split(",") if origin.strip()],
 )
 CSRF_TRUSTED_ORIGINS = config(

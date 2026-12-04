@@ -1,6 +1,6 @@
 # NSATChat native wallet
 
-The Messenger Wallet is a first-party React feature rendered inside NSATChat. It does not embed or redirect to `wallet.satoshicore.org`.
+The Messenger Wallet is a first-party React feature rendered inside NSATChat. It does not embed the wallet website. A user can explicitly start a one-time wallet-ownership link from Chat; that approval opens the wallet website, asks the user to unlock a wallet, and signs only the short-lived ownership challenge.
 
 ## Capabilities
 
