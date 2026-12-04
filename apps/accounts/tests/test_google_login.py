@@ -38,6 +38,8 @@ class GoogleLoginTests(TestCase):
         self.assertEqual(user.profile.display_name, "Test Person")
         self.assertTrue(response.json()["access"])
         self.assertTrue(response.json()["refresh"])
+        self.assertTrue(response.json()["is_new_user"])
+        self.assertEqual(response.json()["auth_provider"], "google")
 
     def test_same_google_subject_returns_the_existing_account(self):
         user = User.objects.create_user(
@@ -53,6 +55,8 @@ class GoogleLoginTests(TestCase):
         })
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["user"]["id"], user.id)
+        self.assertFalse(response.json()["is_new_user"])
+        self.assertEqual(response.json()["auth_provider"], "google")
         self.assertEqual(User.objects.count(), 1)
 
     def test_email_match_never_silently_links_a_different_google_subject(self):
