@@ -12,6 +12,9 @@ test("a new Google signup creates and links its wallet without manual creation",
   let linkConfirmAttempts = 0;
   let firstWalletAddress = "";
   let custodyRecord = null;
+  let walletIsOpen = false;
+  let selfOpenSubmissionCount = 0;
+  let confirmationCallCount = 0;
 
   await page.addInitScript(() => {
     window.google = {
@@ -98,8 +101,8 @@ test("a new Google signup creates and links its wallet without manual creation",
     body: JSON.stringify({
       network: "NSAT Mainnet ; October 2026 ; bc3098829fffc717",
       address: new URL(route.request().url()).searchParams.get("address"),
-      account_status: "not_found",
-      balance: "0",
+      account_status: walletIsOpen ? "active" : "not_found",
+      balance: walletIsOpen ? "0" : null,
       history: [],
     }),
   }));
@@ -114,6 +117,22 @@ test("a new Google signup creates and links its wallet without manual creation",
         available: true,
         protocol_version: 16,
       }),
+    });
+  });
+  await page.route("**/api/wallet/submit/", async (route) => {
+    selfOpenSubmissionCount += 1;
+    const payload = route.request().postDataJSON();
+    expect(payload.envelope_xdr).toMatch(/^[A-Za-z0-9+/]+=*$/);
+    // Model a pending gateway acknowledgement; never send a real Mainnet tx.
+    walletIsOpen = true;
+    return route.fulfill({ contentType: "application/json", body: JSON.stringify({ status: "PENDING" }) });
+  });
+  await page.route("**/api/wallet/confirmation/**", async (route) => {
+    confirmationCallCount += 1;
+    const hash = new URL(route.request().url()).pathname.split("/").filter(Boolean).at(-1);
+    return route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ hash, status: "confirmed", success: true, ledger: 513900 }),
     });
   });
 
@@ -147,7 +166,21 @@ test("a new Google signup creates and links its wallet without manual creation",
   await page.getByRole("button", { name: "Activate wallet for free" }).click();
   const activationReview = page.getByRole("dialog", { name: "Review free wallet activation" });
   await expect(activationReview).toBeVisible();
+  await expect(activationReview).toContainText("Starting balance");
+  await expect(activationReview).toContainText("0 NSAT");
+  await expect(activationReview).toContainText("Google sign-in controls access to this wallet.");
   await activationReview.getByRole("button", { name: "Cancel" }).click();
+  expect(selfOpenSubmissionCount).toBe(0);
+
+  await page.getByRole("button", { name: "Activate wallet for free" }).click();
+  const confirmedReview = page.getByRole("dialog", { name: "Review free wallet activation" });
+  await expect(confirmedReview).toBeVisible();
+  await confirmedReview.getByRole("button", { name: "Open wallet for free" }).click();
+  await expect.poll(() => selfOpenSubmissionCount).toBe(1);
+  await expect.poll(() => confirmationCallCount).toBe(1);
+  await expect(page.locator(".wallet-native__tx-status")).toContainText("Wallet opened on Mainnet");
+  await expect(page.locator(".wallet-native__balance-label")).toContainText("Mainnet");
+  expect(selfOpenSubmissionCount).toBe(1);
 });
 
 test("automatic wallet linking stops if signup is signed out during its ownership challenge", async ({ page }) => {

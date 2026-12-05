@@ -1076,7 +1076,6 @@ export default function WalletPanel({ launch = null }) {
             </> : null}
             {keyError ? <p className="wallet-native__error" role="alert">{keyError}</p> : null}
             {error ? <p className="wallet-native__error" role="alert">{error}</p> : null}
-            {txStatus?.operation === "self_open" ? <div className={`wallet-native__tx-status is-${txStatus.state}`} role="status"><strong>{txStatus.state === "confirmed" ? "Wallet opened on Mainnet" : txStatus.state === "failed" ? "Wallet activation failed" : txStatus.state === "pending" ? "Opening wallet on Mainnet…" : "Activation status unknown — do not submit again yet"}</strong><code>{txStatus.hash}</code>{txStatus.result?.ledger ? <span>Ledger #{txStatus.result.ledger}</span> : null}{txStatus.result?.result_code ? <span>{txStatus.result.result_code}</span> : null}{["unknown", "pending"].includes(txStatus.state) ? <button type="button" className="wallet-native__text-button" onClick={() => checkConfirmation(txStatus.hash, txStatus.submittedAt, { operation: "self_open" })}>Check status</button> : null}</div> : null}
             <p className="wallet-native__availability">Your recovery key stays on this device. Transfers are signed locally and are public and irreversible.</p>
           </div>
         ) : (
@@ -1148,6 +1147,8 @@ export default function WalletPanel({ launch = null }) {
             </div>
 
             {error ? <p className="wallet-native__error" role="alert">{error}</p> : null}
+
+            {txStatus?.operation === "self_open" ? <div className={`wallet-native__tx-status is-${txStatus.state}`} role="status"><strong>{txStatus.state === "confirmed" ? "Wallet opened on Mainnet" : txStatus.state === "failed" ? "Wallet activation failed" : txStatus.state === "pending" ? "Opening wallet on Mainnet…" : "Activation status unknown — do not submit again yet"}</strong><code>{txStatus.hash}</code>{txStatus.result?.ledger ? <span>Ledger #{txStatus.result.ledger}</span> : null}{txStatus.result?.result_code ? <span>{txStatus.result.result_code}</span> : null}{["unknown", "pending"].includes(txStatus.state) ? <button type="button" className="wallet-native__text-button" onClick={() => checkConfirmation(txStatus.hash, txStatus.submittedAt, { operation: "self_open" })}>Check status</button> : null}</div> : null}
 
             {section === "overview" ? (
               <section className="wallet-native__activity">
@@ -1223,7 +1224,7 @@ export default function WalletPanel({ launch = null }) {
 
             {selfOpenReview ? <div className="wallet-native__review" role="dialog" aria-modal="true" aria-label="Review free wallet activation">
               <h3>Open this wallet for free?</h3><dl><div><dt>Wallet</dt><dd>{shortAddress(address)}</dd></div><div><dt>Starting balance</dt><dd>0 NSAT</dd></div><div><dt>Network fee</dt><dd>0 NSAT</dd></div><div><dt>Mainnet ledger version</dt><dd>{selfOpenReview.protocol_version}</dd></div></dl>
-              <p>This signs only the NSAT Core self-open operation for this wallet. It sends no NSAT and the private key stays on this device.</p>
+              <p>This signs only the NSAT Core self-open operation for this wallet. It sends no NSAT and costs 0 NSAT. Google sign-in controls access to this wallet.</p>
               <div className="wallet-native__key-buttons"><button type="button" className="btn btn--secondary" onClick={() => setSelfOpenReview(null)} disabled={selfOpenBusy}>Cancel</button><button type="button" className="btn btn--primary" onClick={submitSelfOpen} disabled={selfOpenBusy}>{selfOpenBusy ? "Opening wallet…" : "Open wallet for free"}</button></div>
             </div> : null}
             {ownsWallet ? <button type="button" className="wallet-native__change" onClick={lockWallet}>Lock this device wallet</button> : <button type="button" className="wallet-native__change" onClick={() => { try { window.localStorage.removeItem(addressKey); } catch { /* ignore */ } setAddress(""); setWallet(null); setQr(""); setSection("overview"); }}>Change or clear viewed address</button>}
