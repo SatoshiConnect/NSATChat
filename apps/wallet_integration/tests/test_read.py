@@ -36,7 +36,7 @@ class WalletReadTests(TestCase):
             {"id": VALID_DESTINATION, "status": "ok", "balance128": "10", "seqnum": 1},
             {"info": {"network": MAINNET_ID, "ledger": {"baseFee": 10, "baseReserve": 100000000}}},
             {"protocolVersion": 29, "available": False, "walletOpen": {
-                "enabled": True, "protocolVersion": 16, "zeroReserveProtocol": 15,
+                "protocolVersion": 16, "zeroReserveProtocol": 15,
                 "reservePerAccount": "0", "selfOpenAvailable": True,
                 "selfOpenProtocol": 16, "sponsorshipRequired": False,
             }},
@@ -69,7 +69,7 @@ class WalletReadTests(TestCase):
         get_json.side_effect = [
             {"status": "not_found"},
             {"protocolVersion": 29, "walletOpen": {
-                "enabled": True, "selfOpenAvailable": True, "selfOpenProtocol": 16,
+                "selfOpenAvailable": True, "selfOpenProtocol": 16,
                 "zeroReserveProtocol": 15, "protocolVersion": 16,
                 "sponsorshipRequired": False, "reservePerAccount": "0",
             }},
@@ -86,7 +86,7 @@ class WalletReadTests(TestCase):
         get_json.side_effect = [
             {"status": "not_found"},
             {"protocolVersion": 29, "walletOpen": {
-                "enabled": False, "selfOpenAvailable": False, "selfOpenProtocol": 16,
+                "selfOpenAvailable": False, "selfOpenProtocol": 16,
                 "zeroReserveProtocol": 15, "protocolVersion": 16,
                 "sponsorshipRequired": False, "reservePerAccount": "0",
             }},
@@ -118,7 +118,7 @@ class WalletReadTests(TestCase):
         get_json.side_effect = [
             {"status": "not_found"},
             {"protocolVersion": 29, "walletOpen": {
-                "enabled": True, "selfOpenAvailable": True, "selfOpenProtocol": 16,
+                "selfOpenAvailable": True, "selfOpenProtocol": 16,
                 "zeroReserveProtocol": 15, "protocolVersion": 14,
                 "sponsorshipRequired": False, "reservePerAccount": "100000000",
             }},

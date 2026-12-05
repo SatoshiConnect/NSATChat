@@ -592,8 +592,7 @@ def _self_open_policy_available(policy):
     required = wallet_open.get("selfOpenProtocol")
     zero_reserve = wallet_open.get("zeroReserveProtocol")
     return (
-        wallet_open.get("enabled") is True
-        and wallet_open.get("selfOpenAvailable") is True
+        wallet_open.get("selfOpenAvailable") is True
         and wallet_open.get("sponsorshipRequired") is False
         and isinstance(protocol, int) and not isinstance(protocol, bool)
         and isinstance(required, int) and not isinstance(required, bool)
