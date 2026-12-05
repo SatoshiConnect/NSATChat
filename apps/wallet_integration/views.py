@@ -585,28 +585,35 @@ def _verified_mainnet():
 
 
 def _self_open_policy_available(policy):
-    protocol = policy.get("protocolVersion")
-    required = policy.get("selfOpenProtocol")
-    zero_reserve = policy.get("zeroReserveProtocol")
+    wallet_open = policy.get("walletOpen") if isinstance(policy, dict) else None
+    if not isinstance(wallet_open, dict):
+        return False
+    protocol = wallet_open.get("protocolVersion")
+    required = wallet_open.get("selfOpenProtocol")
+    zero_reserve = wallet_open.get("zeroReserveProtocol")
     return (
-        policy.get("selfOpenAvailable") is True
-        and policy.get("sponsorshipRequired") is False
+        wallet_open.get("enabled") is True
+        and wallet_open.get("selfOpenAvailable") is True
+        and wallet_open.get("sponsorshipRequired") is False
         and isinstance(protocol, int) and not isinstance(protocol, bool)
         and isinstance(required, int) and not isinstance(required, bool)
         and isinstance(zero_reserve, int) and not isinstance(zero_reserve, bool)
         and protocol >= required and protocol >= zero_reserve
-        and str(policy.get("reservePerAccount")) == "0"
+        and str(wallet_open.get("reservePerAccount")) == "0"
     )
 
 
 def _zero_reserve_enabled(policy):
-    protocol = policy.get("protocolVersion")
-    required = policy.get("zeroReserveProtocol")
+    wallet_open = policy.get("walletOpen") if isinstance(policy, dict) else None
+    if not isinstance(wallet_open, dict):
+        return False
+    protocol = wallet_open.get("protocolVersion")
+    required = wallet_open.get("zeroReserveProtocol")
     return (
         isinstance(protocol, int) and not isinstance(protocol, bool)
         and isinstance(required, int) and not isinstance(required, bool)
         and protocol >= required
-        and str(policy.get("reservePerAccount")) == "0"
+        and str(wallet_open.get("reservePerAccount")) == "0"
     )
 
 
@@ -681,7 +688,13 @@ class WalletPreflightAPIView(APIView):
             "base_reserve": str(reserve),
             "account_reserve_floor": str(reserve_floor),
             "destination_creation_minimum": str(reserve_floor),
-            "protocol_version": policy.get("protocolVersion") if isinstance(policy.get("protocolVersion"), int) else None,
+            "protocol_version": (
+                policy["walletOpen"].get("protocolVersion")
+                if isinstance(policy.get("walletOpen"), dict)
+                and isinstance(policy["walletOpen"].get("protocolVersion"), int)
+                and not isinstance(policy["walletOpen"].get("protocolVersion"), bool)
+                else None
+            ),
             "zero_reserve_enabled": _zero_reserve_enabled(policy),
             "self_open_available": _self_open_policy_available(policy),
             "destination": destination,
@@ -726,8 +739,9 @@ class WalletSelfOpenPreflightAPIView(APIView):
         if account.get("status") != "not_found":
             return Response({"code": "wallet_unavailable"}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
-        protocol = policy.get("protocolVersion")
-        required = policy.get("selfOpenProtocol")
+        wallet_open = policy.get("walletOpen") if isinstance(policy.get("walletOpen"), dict) else {}
+        protocol = wallet_open.get("protocolVersion")
+        required = wallet_open.get("selfOpenProtocol")
         available = _self_open_policy_available(policy)
         return Response({
             "network": MAINNET_ID,
