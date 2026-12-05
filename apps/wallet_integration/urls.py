@@ -5,6 +5,7 @@ from .views import (
     WalletLinkMeAPIView,
     WalletLinkStartAPIView,
     WalletBackupAPIView,
+    CustodialWalletAPIView,
     WalletChatRecipientAPIView,
     WalletReadAPIView,
     WalletPreflightAPIView,
@@ -26,5 +27,6 @@ urlpatterns = [
     path("link/confirm/", WalletLinkConfirmAPIView.as_view(), name="link-confirm"),
     path("link/me/", WalletLinkMeAPIView.as_view(), name="link-me"),
     path("backup/", WalletBackupAPIView.as_view(), name="backup"),
+    path("custody/", CustodialWalletAPIView.as_view(), name="custody"),
     path("chat/recipient/", WalletChatRecipientAPIView.as_view(), name="chat-recipient"),
 ]
