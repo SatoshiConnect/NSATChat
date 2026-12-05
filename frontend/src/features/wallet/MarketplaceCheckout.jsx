@@ -9,6 +9,7 @@ import { walletApi } from "./api";
 import { NSAT_BASE_FEE_POLICY, buildSignedPayment, paymentPreflight } from "./transaction";
 import { formatNsat, transferRequirement, transferShortfall } from "./checkoutMath";
 import { checkoutRecipientMessage, inspectCheckoutRecipients } from "./checkoutReadiness";
+import { hasMatchingCheckoutAddress, hasMatchingCheckoutWallet } from "./checkoutSession";
 
 const ADDRESS_RE = /^G[A-Z2-7]{55}$/;
 const ROLE_LABEL = { creator: "Creator share", platform: "Platform fee" };
@@ -27,7 +28,7 @@ function amountLabel(value) {
  * component: each tranche is signed here and only the signed envelope is sent,
  * and access is shown only after the indexer confirms the payment.
  */
-export default function MarketplaceCheckout({ orderId, onDone }) {
+export default function MarketplaceCheckout({ orderId, onDone, signingAddress = "", walletSessionReady = false, getSigningSession = () => ({}) }) {
   const ownerId = useStore((state) => state.me?.id);
   const [order, setOrder] = useState(null);
   const [error, setError] = useState("");
@@ -47,6 +48,15 @@ export default function MarketplaceCheckout({ orderId, onDone }) {
         .map(({ role, amount_nsat, payee_address }) => [role, amount_nsat, payee_address]),
     ])
     : "";
+  const hasSessionWallet = hasMatchingCheckoutAddress({
+    sessionReady: walletSessionReady,
+    signingAddress,
+    buyerAddress: order?.buyer_address,
+  });
+
+  useEffect(() => {
+    if (!walletSessionReady) secretRef.current = "";
+  }, [walletSessionReady, ownerId, orderId]);
 
   const load = async () => {
     if (loadInFlightRef.current) return null;
@@ -156,7 +166,17 @@ export default function MarketplaceCheckout({ orderId, onDone }) {
       setError("Could not verify the recipient wallet on NSAT Mainnet. Refresh the order and try again. No payment was sent.");
       return;
     }
-    let secret = secretRef.current;
+    const session = hasSessionWallet ? getSigningSession() : null;
+    const sessionCanSign = hasMatchingCheckoutWallet({
+      secret: session?.secret,
+      signingAddress: session?.address,
+      buyerAddress: order?.buyer_address,
+    });
+    if (hasSessionWallet && !sessionCanSign) {
+      setError("Your wallet session has expired. Reopen Wallet and sign in again before paying.");
+      return;
+    }
+    let secret = sessionCanSign ? session.secret : secretRef.current;
     if (!secret) {
       const wallet = await unlock(event);
       if (!wallet) return;
@@ -360,12 +380,14 @@ export default function MarketplaceCheckout({ orderId, onDone }) {
                 <p className="wallet-checkout__hint" role="status">A signed payment is on the NSAT network. It will not be submitted again; we are checking for ledger confirmation.</p>
               ) : null}
               {readinessState === "ready" && !busy && unsignedPending.length ? <>
-                {readKeystoreMeta({ ownerId })?.deviceProtected
+                {hasSessionWallet
+                  ? <p className="wallet-checkout__hint">Your wallet is already unlocked for this session. Review each payment below; no separate wallet password is needed.</p>
+                  : readKeystoreMeta({ ownerId })?.deviceProtected
                   ? <p className="wallet-checkout__hint">Your device-protected wallet will unlock locally after you confirm this payment.</p>
                   : <label>Wallet password
                     <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Unlock to sign" autoComplete="current-password" />
                   </label>}
-                <p className="wallet-checkout__hint"><ShieldCheck size={16} /> Signed on this device. NSATChat never sends your key.</p>
+                <p className="wallet-checkout__hint"><ShieldCheck size={16} /> {hasSessionWallet ? "Each transfer is signed in your browser after you review it." : "Signed on this device. NSATChat never sends your key."}</p>
                 <p className="wallet-checkout__disclosure">
                   Payment is final: NSAT transfers cannot be reversed or refunded by NSATChat. A {NETWORK_FEE_NSAT} NSAT
                   network fee applies to each of the {unsignedPending.length} remaining transfer(s), and the rest is paid directly to the creator.

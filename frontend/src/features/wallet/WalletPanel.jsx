@@ -961,8 +961,19 @@ export default function WalletPanel({ launch = null }) {
     }
   };
 
+  const getCheckoutSigningSession = useCallback(() => ({
+    secret: unlocked ? signingSecretRef.current : "",
+    address: unlocked ? address : "",
+  }), [address, unlocked]);
+
   if (launch?.orderId) {
-    return <MarketplaceCheckout orderId={launch.orderId} onDone={() => app.setSection(launch.checkoutReturnSection || "marketplace")} />;
+    return <MarketplaceCheckout
+      orderId={launch.orderId}
+      onDone={() => app.setSection(launch.checkoutReturnSection || "marketplace")}
+      signingAddress={unlocked ? address : ""}
+      walletSessionReady={unlocked}
+      getSigningSession={getCheckoutSigningSession}
+    />;
   }
 
   const actions = [
