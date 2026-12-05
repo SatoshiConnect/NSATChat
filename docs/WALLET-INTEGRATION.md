@@ -4,8 +4,9 @@ The Messenger Wallet is a first-party React feature rendered inside NSATChat. It
 
 ## Capabilities
 
-- On first Google sign-in, the wallet is generated locally and linked to the signed-in SatoshiCore account automatically; users do not need to start wallet creation. The first-run screen then offers the recovery key and an encrypted Google backup. Users may defer backup, but must keep the recovery key safe to restore on another device.
-- Create or restore a non-custodial account in the browser. Auto-provisioned wallets use a non-extractable device key for AES-256-GCM encryption; password-protected wallets use PBKDF2-SHA256 and AES-256-GCM. The backend never receives the recovery key.
+- The Wallet gateway is the single custody authority for `wallet.satoshicore.org` and `chat.satoshicore.org`. Both services key custody by Google's stable provider subject, not by their product-specific account IDs. A Google account with no existing wallet is automatically given one wallet; the same key is restored on either site after signing in with that Google account. This is custodial: SatoshiCore operators who control the gateway and its master key can recover the key.
+- Existing device-only wallets are never replaced. The owner must unlock the original wallet once on its original device to import its exact key and address into Google custody. The password is used only for this one-time migration; normal Google-linked unlocks do not ask for it.
+- Restoring from a recovery key imports that same wallet into Google custody. Optional device-only encryption can make the local browser copy convenient, but it is not the cross-device recovery source.
 - Read balance and recent activity through authenticated `/api/wallet/read/`.
 - Open a zero-balance wallet on Mainnet at zero fee when the live Core policy allows self-open. The owner must unlock and sign with that wallet's own key; NSATChat verifies the live policy and exact transaction before relaying it.
 - Generate a receive QR locally and create/share payment requests in one-to-one chats.
@@ -19,7 +20,8 @@ The browser transaction builder is checked against the NSAT transaction vector i
 
 ## Safety and trust boundaries
 
-- Chat sign-in authenticates the SatoshiCore account. A wallet is linked to that account once with a local Ed25519 ownership signature; the wallet password is separate and only decrypts the locally encrypted signing key before a user-authorized transaction. Do not silently treat chat credentials as permission to spend or send the wallet password to the server.
+- Google sign-in authenticates and authorizes recovery of the account's custodied wallet. Chat forwards a short-lived, audience-bound service token to the Wallet gateway; it does not store wallet keys. Before each transfer, the wallet still shows the recipient, amount, fee and final review; the backend accepts only a valid signed envelope. Keep custody disabled unless the gateway has its dedicated master key, Google provider project, persistent data directory, and shared Chat bridge secret configured.
+- A wallet can open its Mainnet account with zero balance and zero transaction fee only when the live NSAT Mainnet policy advertises the protocol's self-open operation and zero reserve. The UI checks that policy before signing, and the server checks it again before relaying. If the live policy is unavailable, the app must report that no activation was sent.
 - Keep the mounted Wallet panel alive while switching between the mobile Wallet and Marketplace tabs so an unlocked wallet does not prompt again just because the user browsed the marketplace. Leaving the commerce section unmounts the panel and clears its in-memory signing key; preserve that security boundary unless a reviewed auto-lock policy replaces it.
 - Payment requests carry a public address and amount only. They are not identity verification or spending authorization.
 - Each transfer requires an explicit review and confirmation. Opening a request never sends funds.

@@ -35,8 +35,11 @@ class WalletReadTests(TestCase):
             {"id": VALID_SOURCE, "status": "ok", "balance128": "900000000", "seqnum": 12},
             {"id": VALID_DESTINATION, "status": "ok", "balance128": "10", "seqnum": 1},
             {"info": {"network": MAINNET_ID, "ledger": {"baseFee": 10, "baseReserve": 100000000}}},
-            {"protocolVersion": 16, "zeroReserveProtocol": 15, "reservePerAccount": "0",
-             "selfOpenAvailable": True, "selfOpenProtocol": 16, "sponsorshipRequired": False},
+            {"protocolVersion": 29, "available": False, "walletOpen": {
+                "protocolVersion": 16, "zeroReserveProtocol": 15,
+                "reservePerAccount": "0", "selfOpenAvailable": True,
+                "selfOpenProtocol": 16, "sponsorshipRequired": False,
+            }},
         ]
         response = self.client.get("/api/wallet/preflight/", {"source": VALID_SOURCE, "destination": VALID_DESTINATION})
         self.assertEqual(response.status_code, 200)
@@ -46,6 +49,7 @@ class WalletReadTests(TestCase):
         self.assertEqual(response.data["base_reserve"], "100000000")
         self.assertEqual(response.data["account_reserve_floor"], "0")
         self.assertEqual(response.data["destination_creation_minimum"], "0")
+        self.assertEqual(response.data["protocol_version"], 16)
         self.assertTrue(response.data["zero_reserve_enabled"])
         self.assertTrue(response.data["self_open_available"])
         self.assertTrue(response.data["destination_exists"])
@@ -64,8 +68,11 @@ class WalletReadTests(TestCase):
         verified.return_value = {"network": MAINNET_ID, "core": "ok", "ledger": 513832}
         get_json.side_effect = [
             {"status": "not_found"},
-            {"selfOpenAvailable": True, "selfOpenProtocol": 16, "zeroReserveProtocol": 15,
-             "protocolVersion": 16, "sponsorshipRequired": False, "reservePerAccount": "0"},
+            {"protocolVersion": 29, "walletOpen": {
+                "selfOpenAvailable": True, "selfOpenProtocol": 16,
+                "zeroReserveProtocol": 15, "protocolVersion": 16,
+                "sponsorshipRequired": False, "reservePerAccount": "0",
+            }},
         ]
         response = self.client.get("/api/wallet/self-open/preflight/", {"address": VALID_SOURCE})
         self.assertEqual(response.status_code, 200)
@@ -78,8 +85,43 @@ class WalletReadTests(TestCase):
         verified.return_value = {"network": MAINNET_ID, "core": "ok", "ledger": 513832}
         get_json.side_effect = [
             {"status": "not_found"},
-            {"selfOpenAvailable": False, "selfOpenProtocol": 16, "zeroReserveProtocol": 15,
-             "protocolVersion": 16, "sponsorshipRequired": False, "reservePerAccount": "0"},
+            {"protocolVersion": 29, "walletOpen": {
+                "selfOpenAvailable": False, "selfOpenProtocol": 16,
+                "zeroReserveProtocol": 15, "protocolVersion": 16,
+                "sponsorshipRequired": False, "reservePerAccount": "0",
+            }},
+        ]
+        response = self.client.get("/api/wallet/self-open/preflight/", {"address": VALID_SOURCE})
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.data["available"])
+
+    @patch("apps.wallet_integration.views._get_json")
+    @patch("apps.wallet_integration.views._verified_mainnet")
+    def test_self_open_fails_closed_for_legacy_policy_without_wallet_open_contract(self, verified, get_json):
+        verified.return_value = {"network": MAINNET_ID, "core": "ok", "ledger": 513832}
+        # This matches the currently deployed legacy sponsorship response:
+        # Core protocol 29 and ledger protocol 16 are not interchangeable.
+        get_json.side_effect = [
+            {"status": "not_found"},
+            {"enabled": True, "requiredProtocol": 30, "protocolVersion": 29,
+             "baseReserve": 100000000, "reservePerAccount": "100000000", "available": False},
+        ]
+        response = self.client.get("/api/wallet/self-open/preflight/", {"address": VALID_SOURCE})
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.data["available"])
+        self.assertIsNone(response.data["protocol_version"])
+
+    @patch("apps.wallet_integration.views._get_json")
+    @patch("apps.wallet_integration.views._verified_mainnet")
+    def test_self_open_fails_closed_for_inconsistent_wallet_open_reserve_or_protocol(self, verified, get_json):
+        verified.return_value = {"network": MAINNET_ID, "core": "ok", "ledger": 513832}
+        get_json.side_effect = [
+            {"status": "not_found"},
+            {"protocolVersion": 29, "walletOpen": {
+                "selfOpenAvailable": True, "selfOpenProtocol": 16,
+                "zeroReserveProtocol": 15, "protocolVersion": 14,
+                "sponsorshipRequired": False, "reservePerAccount": "100000000",
+            }},
         ]
         response = self.client.get("/api/wallet/self-open/preflight/", {"address": VALID_SOURCE})
         self.assertEqual(response.status_code, 200)
@@ -102,8 +144,11 @@ class WalletReadTests(TestCase):
     def test_submit_relays_exact_user_signed_free_self_open_when_policy_allows(self, verified, post_json, get_json):
         verified.return_value = {"network": MAINNET_ID, "core": "ok"}
         get_json.side_effect = [
-            {"selfOpenAvailable": True, "selfOpenProtocol": 16, "zeroReserveProtocol": 15,
-             "protocolVersion": 16, "sponsorshipRequired": False, "reservePerAccount": "0"},
+            {"protocolVersion": 29, "walletOpen": {
+                "enabled": True, "selfOpenAvailable": True, "selfOpenProtocol": 16,
+                "zeroReserveProtocol": 15, "protocolVersion": 16,
+                "sponsorshipRequired": False, "reservePerAccount": "0",
+            }},
             {"status": "not_found"},
         ]
         post_json.return_value = {"status": "PENDING"}

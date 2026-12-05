@@ -18,6 +18,14 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 SECRET_KEY = config("SECRET_KEY")
 GOOGLE_CLIENT_ID = config("GOOGLE_CLIENT_ID", default="")
+# SatoshiCore's Wallet gateway is the canonical encrypted wallet-custody
+# authority for both the Wallet site and Chat. This backend only signs short-
+# lived service tokens and never stores or decrypts wallet seeds.
+WALLET_CUSTODY_BRIDGE_SECRET = config("WALLET_CUSTODY_BRIDGE_SECRET", default="")
+WALLET_CUSTODY_GATEWAY_URL = config(
+    "WALLET_CUSTODY_GATEWAY_URL",
+    default="https://wallet.satoshicore.org/api/v1/custody/wallet",
+)
 # Optional capability flags are independent from authentication and authorization.
 # Defaults preserve the current product behavior; experimental paths stay off.
 FEATURE_FLAGS = {

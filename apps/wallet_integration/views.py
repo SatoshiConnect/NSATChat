@@ -10,6 +10,7 @@ import base64
 import binascii
 import hashlib
 import json
+import jwt
 import re
 import secrets
 from datetime import timedelta
@@ -39,6 +40,7 @@ ADDRESS_RE = re.compile(r"^G[A-Z2-7]{55}$")
 HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 LINK_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 WALLET_URL = "https://wallet.satoshicore.org/messenger-embed/"
+CUSTODY_AUDIENCE = "https://wallet.satoshicore.org/api/v1/custody/wallet"
 
 
 def _decode_wallet_public_key(address):
@@ -259,6 +261,104 @@ class WalletBackupAPIView(APIView):
             "iv": backup.iv,
             "ciphertext": backup.ciphertext,
         }
+
+
+class CustodialWalletAPIView(APIView):
+    """Proxy Google wallet custody to the shared Wallet gateway authority."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_scope = "wallet_read"
+
+    @staticmethod
+    def _bridge_token(google_sub, method, body):
+        encoded = str(getattr(settings, "WALLET_CUSTODY_BRIDGE_SECRET", "") or "")
+        try:
+            secret = base64.b64decode(encoded, validate=True)
+        except (ValueError, binascii.Error):
+            raise RuntimeError("wallet_custody_unavailable") from None
+        if len(secret) != 32 or base64.b64encode(secret).decode("ascii") != encoded:
+            raise RuntimeError("wallet_custody_unavailable")
+        now = int(timezone.now().timestamp())
+        return jwt.encode({
+            "iss": "https://chat.satoshicore.org",
+            "aud": CUSTODY_AUDIENCE,
+            "sub": google_sub,
+            "method": method,
+            "body_sha256": base64.urlsafe_b64encode(hashlib.sha256(body or b"").digest()).rstrip(b"=").decode("ascii"),
+            "iat": now,
+            "exp": now + 60,
+            "jti": secrets.token_urlsafe(24),
+        }, secret, algorithm="HS256")
+
+    def _proxy(self, request, payload=None):
+        google_sub = getattr(request.user, "google_sub", None)
+        if not google_sub:
+            response = Response({"code": "google_account_required"}, status=status.HTTP_403_FORBIDDEN)
+        else:
+            try:
+                url = str(getattr(settings, "WALLET_CUSTODY_GATEWAY_URL", CUSTODY_AUDIENCE))
+                body = json.dumps(payload, separators=(",", ":")).encode("utf-8") if payload is not None else None
+                method = "POST" if body is not None else "GET"
+                token = self._bridge_token(google_sub, method, body)
+                headers = {"Accept": "application/json", "Authorization": f"Bearer {token}"}
+                if body is not None:
+                    headers["Content-Type"] = "application/json"
+                upstream_request = Request(url, data=body, headers=headers, method=method)
+                try:
+                    with urlopen(upstream_request, timeout=6) as upstream:
+                        upstream_status = upstream.status
+                        upstream_data = json.loads(upstream.read(32_769).decode("utf-8"))
+                except HTTPError as upstream_error:
+                    upstream_status = upstream_error.code
+                    raw = upstream_error.read(32_769).decode("utf-8", errors="replace")
+                    try:
+                        upstream_data = json.loads(raw)
+                    except (ValueError, TypeError):
+                        upstream_data = {}
+                except (URLError, TimeoutError, OSError, ValueError):
+                    raise RuntimeError("wallet_custody_unavailable") from None
+
+                if 200 <= upstream_status < 300 and isinstance(upstream_data, dict):
+                    seed = upstream_data.get("seed")
+                    address = upstream_data.get("address")
+                    if not isinstance(seed, str) or len(seed) != 56 or not isinstance(address, str) or not ADDRESS_RE.fullmatch(address):
+                        raise RuntimeError("wallet_custody_unavailable")
+                    response = Response({"address": address, "secret": seed, "created": bool(upstream_data.get("created"))}, status=upstream_status)
+                else:
+                    error_code = upstream_data.get("error") if isinstance(upstream_data, dict) else None
+                    if upstream_status == 404 and error_code == "wallet_not_found":
+                        response = Response({"code": "wallet_not_found"}, status=status.HTTP_404_NOT_FOUND)
+                    elif upstream_status == 409:
+                        response = Response({"code": "wallet_already_exists"}, status=status.HTTP_409_CONFLICT)
+                    elif upstream_status == 400 and error_code and "address" in str(error_code).lower():
+                        response = Response({"code": "wallet_address_mismatch"}, status=status.HTTP_400_BAD_REQUEST)
+                    else:
+                        response = Response({"code": "wallet_custody_unavailable"}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+            except RuntimeError:
+                response = Response({"code": "wallet_custody_unavailable"}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        response["Cache-Control"] = "no-store"
+        response["Pragma"] = "no-cache"
+        return response
+
+    def get(self, request):
+        return self._proxy(request)
+
+    def post(self, request):
+        if not isinstance(request.data, dict) or set(request.data) - {"secret", "address"}:
+            response = Response({"code": "invalid_wallet_request"}, status=status.HTTP_400_BAD_REQUEST)
+            response["Cache-Control"] = "no-store"
+            response["Pragma"] = "no-cache"
+            return response
+        secret = request.data.get("secret")
+        address = request.data.get("address")
+        if (secret is None) != (address is None) or (secret is not None and (
+                not isinstance(secret, str) or len(secret) != 56
+                or not isinstance(address, str) or not ADDRESS_RE.fullmatch(address))):
+            response = Response({"code": "invalid_wallet_request"}, status=status.HTTP_400_BAD_REQUEST)
+            response["Cache-Control"] = "no-store"
+            response["Pragma"] = "no-cache"
+            return response
+        return self._proxy(request, {"seed": secret, "address": address} if secret is not None else {})
 
 class WalletChatRecipientAPIView(APIView):
     """Expose a verified peer wallet only inside their active private chat."""
@@ -485,28 +585,34 @@ def _verified_mainnet():
 
 
 def _self_open_policy_available(policy):
-    protocol = policy.get("protocolVersion")
-    required = policy.get("selfOpenProtocol")
-    zero_reserve = policy.get("zeroReserveProtocol")
+    wallet_open = policy.get("walletOpen") if isinstance(policy, dict) else None
+    if not isinstance(wallet_open, dict):
+        return False
+    protocol = wallet_open.get("protocolVersion")
+    required = wallet_open.get("selfOpenProtocol")
+    zero_reserve = wallet_open.get("zeroReserveProtocol")
     return (
-        policy.get("selfOpenAvailable") is True
-        and policy.get("sponsorshipRequired") is False
+        wallet_open.get("selfOpenAvailable") is True
+        and wallet_open.get("sponsorshipRequired") is False
         and isinstance(protocol, int) and not isinstance(protocol, bool)
         and isinstance(required, int) and not isinstance(required, bool)
         and isinstance(zero_reserve, int) and not isinstance(zero_reserve, bool)
         and protocol >= required and protocol >= zero_reserve
-        and str(policy.get("reservePerAccount")) == "0"
+        and str(wallet_open.get("reservePerAccount")) == "0"
     )
 
 
 def _zero_reserve_enabled(policy):
-    protocol = policy.get("protocolVersion")
-    required = policy.get("zeroReserveProtocol")
+    wallet_open = policy.get("walletOpen") if isinstance(policy, dict) else None
+    if not isinstance(wallet_open, dict):
+        return False
+    protocol = wallet_open.get("protocolVersion")
+    required = wallet_open.get("zeroReserveProtocol")
     return (
         isinstance(protocol, int) and not isinstance(protocol, bool)
         and isinstance(required, int) and not isinstance(required, bool)
         and protocol >= required
-        and str(policy.get("reservePerAccount")) == "0"
+        and str(wallet_open.get("reservePerAccount")) == "0"
     )
 
 
@@ -581,7 +687,13 @@ class WalletPreflightAPIView(APIView):
             "base_reserve": str(reserve),
             "account_reserve_floor": str(reserve_floor),
             "destination_creation_minimum": str(reserve_floor),
-            "protocol_version": policy.get("protocolVersion") if isinstance(policy.get("protocolVersion"), int) else None,
+            "protocol_version": (
+                policy["walletOpen"].get("protocolVersion")
+                if isinstance(policy.get("walletOpen"), dict)
+                and isinstance(policy["walletOpen"].get("protocolVersion"), int)
+                and not isinstance(policy["walletOpen"].get("protocolVersion"), bool)
+                else None
+            ),
             "zero_reserve_enabled": _zero_reserve_enabled(policy),
             "self_open_available": _self_open_policy_available(policy),
             "destination": destination,
@@ -626,8 +738,9 @@ class WalletSelfOpenPreflightAPIView(APIView):
         if account.get("status") != "not_found":
             return Response({"code": "wallet_unavailable"}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
-        protocol = policy.get("protocolVersion")
-        required = policy.get("selfOpenProtocol")
+        wallet_open = policy.get("walletOpen") if isinstance(policy.get("walletOpen"), dict) else {}
+        protocol = wallet_open.get("protocolVersion")
+        required = wallet_open.get("selfOpenProtocol")
         available = _self_open_policy_available(policy)
         return Response({
             "network": MAINNET_ID,

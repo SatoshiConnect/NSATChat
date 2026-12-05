@@ -14,4 +14,7 @@ export const walletApi = {
   unlink: () => api.delete("wallet/link/me/").then((r) => r.data),
   backupMe: () => api.get("wallet/backup/").then((r) => r.data),
   saveBackup: (record) => api.put("wallet/backup/", record).then((r) => r.data),
+  custodyMe: () => api.get("wallet/custody/", { timeout: 15_000 }).then((r) => r.data),
+  createCustody: () => api.post("wallet/custody/", {}, { timeout: 15_000 }).then((r) => r.data),
+  importCustody: (secret, address) => api.post("wallet/custody/", { secret, address }, { timeout: 15_000 }).then((r) => r.data),
 };
