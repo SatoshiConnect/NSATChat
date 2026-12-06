@@ -10,7 +10,7 @@ from django.utils import timezone
 from PIL import Image
 from rest_framework.test import APIClient
 from apps.accounts.models import Contact, User
-from apps.social.models import Post, PostComment, PostLike, PostReport, SocialFollow, SocialMute
+from apps.social.models import LiveStream, LiveStreamViewer, Post, PostComment, PostLike, PostReport, SocialFollow, SocialMute
 
 
 @override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "social-test"}})
@@ -44,6 +44,27 @@ class SocialPostAPITests(TestCase):
         ids = self.ids(self.stranger_client.get("/api/social/posts/"))
         self.assertIn(public.id, ids)
         self.assertNotIn(private.id, ids)
+
+    def test_live_wallet_recipient_respects_social_visibility_and_blocking(self):
+        from apps.wallet_integration.models import WalletLink
+
+        self.author.profile.social_private = True
+        self.author.profile.save(update_fields=("social_private",))
+        WalletLink.objects.create(user=self.author, address="G" + "A" * 55)
+        url = f"/api/social/wallet-recipient/?user_id={self.author.id}"
+
+        hidden = self.stranger_client.get(url)
+        self.assertEqual(hidden.status_code, 404)
+
+        SocialFollow.objects.create(follower=self.stranger, following=self.author, status=SocialFollow.ACCEPTED)
+        visible = self.stranger_client.get(url)
+        self.assertEqual(visible.status_code, 200)
+        self.assertEqual(visible.data["address"], "G" + "A" * 55)
+
+        from apps.chat.models import BlockedUser
+        BlockedUser.objects.create(blocked_by=self.stranger, blocked_user=self.author)
+        blocked = self.stranger_client.get(url)
+        self.assertEqual(blocked.status_code, 404)
 
     def test_feed_orders_newest_post_first_with_stable_ties(self):
         now = timezone.now()
@@ -498,3 +519,80 @@ class SocialFollowTests(TestCase):
         BlockedUser.objects.create(blocked_by=self.owner, blocked_user=self.follower)
         self.assertEqual(self.follower_client.post(f"/api/social/users/{self.owner.id}/follow/").status_code, 404)
         self.assertEqual(self.owner_client.post(f"/api/social/users/{self.owner.id}/follow/").status_code, 404)
+
+
+@override_settings(
+    LIVEKIT_PUBLIC_URL="wss://live.example.test",
+    LIVEKIT_API_KEY="test-api-key",
+    LIVEKIT_API_SECRET="test-api-secret",
+)
+class LiveKitTokenTests(TestCase):
+    def setUp(self):
+        self.host = User.objects.create_user(phone_number="+66910000401", password="StrongPass123!")
+        self.viewer = User.objects.create_user(phone_number="+66910000402", password="StrongPass123!")
+        self.stream = LiveStream.objects.create(host=self.host)
+        self.host_client = APIClient()
+        self.host_client.force_authenticate(self.host)
+        self.viewer_client = APIClient()
+        self.viewer_client.force_authenticate(self.viewer)
+        self.url = f"/api/social/live/{self.stream.pk}/token/"
+
+    def _mock_token(self):
+        from unittest.mock import patch
+
+        patcher = patch("livekit.api.AccessToken")
+        access_token = patcher.start()
+        self.addCleanup(patcher.stop)
+        token = access_token.return_value
+        token.with_identity.return_value = token
+        token.with_grants.return_value = token
+        token.with_ttl.return_value = token
+        token.to_jwt.return_value = "short-lived-test-jwt"
+        return token
+
+    def test_host_gets_publish_capable_short_lived_room_token(self):
+        token = self._mock_token()
+        response = self.host_client.post(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["url"], "wss://live.example.test")
+        self.assertEqual(response.data["token"], "short-lived-test-jwt")
+        grants = token.with_grants.call_args.args[0]
+        self.assertTrue(grants.can_publish)
+        self.assertTrue(grants.can_subscribe)
+        self.assertFalse(grants.can_publish_data)
+        self.assertEqual(grants.room, f"nsat-live-{self.stream.pk}")
+
+    def test_viewer_needs_active_membership_and_cannot_publish(self):
+        self.stream.media_ready = True
+        self.stream.save(update_fields=("media_ready",))
+        self.assertEqual(self.viewer_client.post(self.url).status_code, 403)
+        LiveStreamViewer.objects.create(stream=self.stream, user=self.viewer)
+        token = self._mock_token()
+        response = self.viewer_client.post(self.url)
+        self.assertEqual(response.status_code, 200)
+        grants = token.with_grants.call_args.args[0]
+        self.assertFalse(grants.can_publish)
+        self.assertTrue(grants.can_subscribe)
+
+    def test_stream_is_hidden_until_host_confirms_video_publication(self):
+        list_url = "/api/social/live/"
+        detail_url = f"/api/social/live/{self.stream.pk}/"
+        self.assertEqual(self.host_client.get(list_url).data, [])
+        self.assertEqual(self.viewer_client.get(detail_url).status_code, 404)
+        self.assertEqual(self.viewer_client.post(f"/api/social/live/{self.stream.pk}/ready/").status_code, 404)
+
+        ready = self.host_client.post(f"/api/social/live/{self.stream.pk}/ready/", {"ready": True}, format="json")
+        self.assertEqual(ready.status_code, 200)
+        self.assertTrue(ready.data["media_ready"])
+        self.assertEqual(len(self.viewer_client.get(list_url).data), 1)
+        self.assertEqual(self.viewer_client.get(detail_url).status_code, 200)
+
+        offline = self.host_client.post(f"/api/social/live/{self.stream.pk}/ready/", {"ready": False}, format="json")
+        self.assertEqual(offline.status_code, 200)
+        self.assertEqual(self.viewer_client.get(list_url).data, [])
+
+    @override_settings(LIVEKIT_PUBLIC_URL="", LIVEKIT_API_KEY="", LIVEKIT_API_SECRET="")
+    def test_missing_sfu_credentials_fails_closed(self):
+        response = self.host_client.post(self.url)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.data["code"], "live_media_unconfigured")

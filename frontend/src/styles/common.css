@@ -31,6 +31,29 @@
   background: #18bd62;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12);
 }
+.avatar--live {
+  overflow: visible;
+  isolation: isolate;
+  box-shadow: 0 0 0 2px var(--panel-bg), 0 0 0 4px #f04452;
+}
+.avatar__live {
+  position: absolute;
+  z-index: 3;
+  right: 50%;
+  bottom: -4px;
+  transform: translateX(50%);
+  padding: 1px 4px;
+  border: 1.5px solid var(--panel-bg);
+  border-radius: 5px;
+  background: #f04452;
+  color: #fff;
+  font-size: 8px;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  pointer-events: none;
+}
 .avatar--ring {
   overflow: visible;
   padding: 3px;

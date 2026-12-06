@@ -33,6 +33,7 @@ export default function ContactInfo({ roomId }) {
   const contacts = useStore((state) => state.contacts);
   const presence = useStore((state) => (room?.otherUser ? state.presence[room.otherUser.id] : null));
   const realtimeConnected = useStore((state) => state.connection === "online");
+  const liveNow = useStore((state) => Boolean(room?.otherUser && state.liveHosts.includes(Number(room.otherUser.id))));
   const blocked = useStore((state) => (room?.otherUser ? state.blocked.includes(Number(room.otherUser.id)) : false));
   const contactMap = useMemo(() => contactsByUser(contacts), [contacts]);
   const [groups, setGroups] = useState([]);
@@ -121,12 +122,13 @@ export default function ContactInfo({ roomId }) {
             name={title}
             size={200}
             ring={ringFor(statusGroup)}
+            live={liveNow}
             online={!blocked && Boolean(online)}
             onClick={ringFor(statusGroup) ? (event) => openAvatarMenu(event.currentTarget, { userId: user.id, title, photo }) : photo ? () => setViewPhoto(true) : undefined}
           />
           <h2>{title}</h2>
           <p className="info-hero__sub">{saved ? formatPhone(user.phone_number) : profileName(user) ? `~ ${profileName(user)}` : ""}</p>
-          {!blocked ? <p className="info-hero__presence">{online ? "online" : lastSeen ? lastSeenLabel(lastSeen) : ""}</p> : null}
+          {!blocked ? <p className="info-hero__presence">{liveNow ? "LIVE now" : online ? "online" : lastSeen ? lastSeenLabel(lastSeen) : ""}</p> : null}
           <div className="info-hero__actions">
             <button type="button" onClick={() => startCall(room, "audio")} disabled={blocked}>
               <Phone size={20} /> Voice
