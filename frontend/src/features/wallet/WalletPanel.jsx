@@ -831,7 +831,9 @@ export default function WalletPanel({ launch = null }) {
       setSelfOpenReview(policy);
     } catch (failure) {
       const code = failure?.response?.data?.code || failure?.message;
-      setError(code === "free_account_open_unavailable" || code === "self_open_unavailable"
+      setError(failure?.code === "ECONNABORTED" || failure?.code === "ETIMEDOUT"
+        ? "NSAT Mainnet is taking too long to respond. No payment was sent. Please try again."
+        : code === "free_account_open_unavailable" || code === "self_open_unavailable"
         ? "Free wallet activation is not available on the current Mainnet policy. No payment was sent."
         : code === "self_open_account_already_exists"
           ? "This wallet is already open. Refresh its Mainnet balance."
@@ -874,7 +876,9 @@ export default function WalletPanel({ launch = null }) {
         setTxStatus({ hash: signed.hash, state: "unknown", submittedAt, operation: "self_open" });
       } else {
         const code = failure?.response?.data?.code || failure?.message;
-        setError(code === "self_open_unavailable" || code === "self_open_account_already_exists"
+        setError(failure?.code === "ECONNABORTED" || failure?.code === "ETIMEDOUT"
+          ? "NSAT Mainnet is taking too long to respond. No payment was sent. Please try again."
+          : code === "self_open_unavailable" || code === "self_open_account_already_exists"
           ? "The wallet activation state changed. Refresh Mainnet status and try again."
           : failure?.message || "The free wallet activation was not signed or submitted.");
       }
