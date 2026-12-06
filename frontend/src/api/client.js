@@ -1,5 +1,5 @@
 import axios from "axios";
-export { errorMessage } from "./errorMessages";
+export { errorMessage } from "./errorMessages.js";
 
 /**
  * Central HTTP client.
@@ -14,8 +14,9 @@ export { errorMessage } from "./errorMessages";
 
 const ACCESS_KEY = "access_token";
 const REFRESH_KEY = "refresh_token";
+const TOKEN_REFRESH_TIMEOUT_MS = 10_000;
 
-export const API_BASE = import.meta.env.VITE_API_URL || "/api/";
+export const API_BASE = import.meta.env?.VITE_API_URL || "/api/";
 
 export const tokens = {
   get access() {
@@ -60,7 +61,7 @@ export function refreshAccessToken() {
   if (!tokens.refresh) return Promise.reject(new Error("No refresh token"));
   if (!refreshPromise) {
     refreshPromise = axios
-      .post(`${API_BASE.replace(/\/$/, "")}/accounts/token/refresh/`, { refresh: tokens.refresh })
+      .post(`${API_BASE.replace(/\/$/, "")}/accounts/token/refresh/`, { refresh: tokens.refresh }, { timeout: TOKEN_REFRESH_TIMEOUT_MS })
       .then((response) => {
         tokens.set({ access: response.data.access, refresh: response.data.refresh });
         return response.data.access;
